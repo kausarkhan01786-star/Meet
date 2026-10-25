@@ -55,6 +55,7 @@ import { saveMeetingRecording } from "./meetingRecording.js";
 import { ChatAttachments, MemberActions, MemberLocation, MeetingReactions, ReactionControls, RichMessage, RoleBadge } from "./MeetingTools";
 import { SharedMediaPlayer } from "./SharedMediaPlayer";
 import { isValidMeetingName } from "../shared/meeting-content.js";
+import ThemeToggle from "./ThemeToggle.jsx";
 
 async function downloadStudentSheet(students, meetingCode) {
   const pageWidth = 1190;
@@ -743,6 +744,8 @@ function speakRecordingAnnouncement(name) {
 
 export default function MeetingRoom({
   meetingType = "group",
+  theme,
+  onToggleTheme,
   onBack,
   minimized = false,
   onMinimize,
@@ -1115,6 +1118,7 @@ export default function MeetingRoom({
             </>
           )}
           <div className="header-end">
+            <ThemeToggle theme={theme} onToggle={onToggleTheme} />
             <SoundToggle />
             <span className="encryption-status">
               <ShieldCheck size={14} /> Encrypted media

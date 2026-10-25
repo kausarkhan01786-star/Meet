@@ -92,6 +92,8 @@ Chat, file attachments, polls and student submissions travel over the signaling 
 
 The home clock displays the device's local time in **12-hour format with AM/PM**, including seconds and a timezone label. It updates once per second; it is not a server-synchronized clock.
 
+The light/dark theme toggle is available on the home page and in meeting headers. The app follows the device color preference on first use, then remembers an explicit choice in `localStorage`.
+
 The current Single/Group view, create/receive form, display name, entered code, chat tab/drawer, meeting picker and minimized state are saved in this tab's `sessionStorage`. Refresh returns to that view instead of resetting to the hero. This does not preserve a live WebRTC connection, microphone, camera, screen capture, or chat history across a document reload.
 
 If an active call was interrupted by refresh, the same meeting page shows **Reconnect to meeting** with the previous code. Reconnection is explicit: refresh never silently requests microphone/camera/screen permissions. Rejoining succeeds only while the room still exists, has capacity, and any required owner/admin approval is granted; if everyone left or the server restarted, return to meeting options and create a new room. Camera and screen sharing remain off until explicitly enabled again. A refreshed minimized call says **Reconnect needed**, not connected.

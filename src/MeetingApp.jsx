@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,6 +18,19 @@ import MeetingRoom from "./MeetingRoom";
 import { SoundToggle } from "./MediaViews";
 import { readMeetingSession, saveMeetingSession } from "./meetingSession.js";
 import { installInteractionFeedback } from "./feedback.js";
+import ThemeToggle from "./ThemeToggle.jsx";
+
+const THEME_STORAGE_KEY = "meeting.theme.v1";
+
+function readThemePreference() {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {}
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches
+    ? "light"
+    : "dark";
+}
 
 function DigitalClock() {
   const [now, setNow] = useState(() => new Date());
@@ -47,6 +60,23 @@ function DigitalClock() {
 }
 
 export default function MeetingApp() {
+  const [theme, setTheme] = useState(readThemePreference);
+  const toggleTheme = useCallback(() => {
+    setTheme((currentTheme) => {
+      const nextTheme = currentTheme === "dark" ? "light" : "dark";
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+      } catch {}
+      return nextTheme;
+    });
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute(
+      "content",
+      theme === "dark" ? "#090b10" : "#f7f5fa",
+    );
+  }, [theme]);
   const [sharedJoinCode, setSharedJoinCode] = useState(() => {
     const code = new URLSearchParams(window.location.search).get("join") || "";
     return /^\d{6}$/.test(code) ? code : "";
@@ -95,6 +125,8 @@ export default function MeetingApp() {
         <MeetingRoom
           key={view}
           meetingType={view}
+          theme={theme}
+          onToggleTheme={toggleTheme}
           initialSession={sharedJoinCode ? initialSession : readMeetingSession()}
           minimized={minimized}
           onMinimize={() => setMinimized(true)}
@@ -118,6 +150,11 @@ export default function MeetingApp() {
         >
           <WorldScene softened={optionsOpen} />
           <SoundToggle className="hero-sound-toggle" />
+          <ThemeToggle
+            className="hero-theme-toggle"
+            theme={theme}
+            onToggle={toggleTheme}
+          />
           <div className="hero-brand">
             <AudioLines size={23} strokeWidth={1.7} />
             <span>
