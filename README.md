@@ -46,6 +46,26 @@ Groups and Single meetings share the same HTTPS/STUN/TURN infrastructure. **Loca
 - **Rescue:** an optional weak-network mode adjusts media transport settings. It does not replace TURN or make a large full-mesh call scalable.
 - **Participant cards:** centered, wrapping 16:9 tiles that grow with the available width. Mobile uses tighter spacing, avatars and captions; row counts depend on available space and participant count, not a fixed two-column or count-specific layout. Shared screens retain their own containment and fullscreen controls.
 
+## Firebase Account Setup
+
+The home-page account button supports Firebase email/password sign-up and sign-in, Google sign-in, password reset, email verification, sign-out and profile editing. Email sign-up accepts an optional JPEG, PNG, WebP or GIF profile image up to 5 MB. Every account receives a unique username generated from its Google or signup display name (with a numeric suffix on collision); users can change it from Edit profile. Exact username lookup is available in both the Create or join a meeting panel and the contacts panel. Email addresses are not shown in username search. Invitations appear in the app while the recipient is online, and a badge shows pending requests; this is not an OS/browser push notification and does not send email.
+
+Accepted contacts can use persisted one-to-one text chat and audio/video calls. Chat messages are stored in Firestore, limited to 2,000 characters and readable only by the two connected accounts; they are not end-to-end encrypted. Calls reuse the existing Single meeting WebRTC mesh, need microphone permission and a working signaling service, and can require public HTTPS and configured TURN on restrictive networks. Video camera capture remains opt-in: after answering a video call, each person must turn their camera on. Call records contain transient signaling state and room codes, not call history or recordings. Accounts and chat do not yet protect the general meeting/signaling endpoints. Uploaded images are stored in Firebase Storage; profile photo download URLs are bearer links, so do not upload sensitive images.
+
+To enable accounts:
+
+1. Create a Firebase project and register a **Web app**. Copy its Web App configuration from **Project settings**.
+2. In **Authentication > Sign-in method**, enable **Email/Password** and **Google**. Add `localhost` and the exact production hostname under **Authorized domains**.
+3. Create a Cloud Firestore database and Firebase Storage bucket.
+4. Create a Firebase Realtime Database. Copy its database URL from the Data page; it is usually `https://<database-name>.<region>.firebasedatabase.app` (older databases may use `firebaseio.com`).
+5. Deploy the included `firestore.rules`, `storage.rules` and `database.rules.json` using the Firebase Console Rules tabs or run `firebase deploy --project meeting-app-f7c9c --only firestore:rules,storage,database` after installing/logging in to the Firebase CLI. The root `firebase.json` maps the rules files to this project. Username documents allow authenticated exact-document lookups but disallow listing the directory. Email-free public profile fields can be fetched by username or by an accepted contact; private profile data is owner-only. Direct messages and direct-call signaling are restricted to accepted contacts. Realtime Database status contains only an online marker and timestamp.
+6. For local development, add the `VITE_FIREBASE_*` values from the Firebase Web App configuration to `.env` (create it from `.env.example` only if needed; preserve existing local settings), including `VITE_FIREBASE_DATABASE_URL`. `VITE_FIREBASE_MESSAGING_SENDER_ID` and `VITE_FIREBASE_MEASUREMENT_ID` are optional for account and contacts. These Firebase Web configuration values are used by the browser and are not Admin credentials. Analytics is not initialized by this app. Restart the server after changing the settings.
+7. Set the same `VITE_FIREBASE_*` variables in the production hosting environment, then rebuild/redeploy the frontend. Restart the local development server after changing `.env`. Restrict the Firebase API key to your deployed website's HTTP referrers and only the Google APIs the app needs. Never add Firebase Admin SDK or service-account credentials to `VITE_*`, browser code or Git.
+
+If Firebase is not configured, the account panel explains what is missing and the meeting features continue to work. Firebase Console setup, authorized domains, Firestore/Storage/Realtime Database provisioning, rule deployment and production credentials are deployment prerequisites and cannot be completed from this repository alone.
+
+If profile save reports Firestore unavailable/offline, confirm Cloud Firestore is created in project `meeting-app-f7c9c`, deploy the included Firestore rules, check the browser has working access to `firestore.googleapis.com`, disable any blocking privacy extension for the site, and reload/retry. Firebase Auth sign-in can succeed even when Firestore is unavailable; the app reports profile storage errors separately.
+
 ## Camera Video Calls
 
 - In a Single or Group meeting, press **Turn camera on** and allow camera permission. Camera is off by default and is never requested just by opening the home page or joining voice.

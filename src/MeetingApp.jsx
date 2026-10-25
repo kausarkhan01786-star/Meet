@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,16 +11,48 @@ import {
   Linkedin,
   LogIn,
   Plus,
+  UserRound,
+  Users,
   X,
 } from "lucide-react";
+import { onAuthStateChanged } from "firebase/auth";
+import {
+  addDoc,
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  updateDoc,
+  where,
+} from "firebase/firestore";
 import WorldScene from "./WorldScene";
 import MeetingRoom from "./MeetingRoom";
 import { SoundToggle } from "./MediaViews";
 import { readMeetingSession, saveMeetingSession } from "./meetingSession.js";
 import { installInteractionFeedback } from "./feedback.js";
 import ThemeToggle from "./ThemeToggle.jsx";
+import { firebaseAuth, firebaseDb } from "./firebase.js";
+import { describeFirebaseError } from "./firebaseError.js";
+import DirectCallPrompt from "./DirectCallPrompt.jsx";
 
 const THEME_STORAGE_KEY = "meeting.theme.v1";
+const CONTACTS_PANEL_KEY = "meeting.contacts.panel.v1";
+const AccountDialog = lazy(() => import("./AccountDialog.jsx"));
+const ContactsDashboard = lazy(() => import("./ContactsDashboard.jsx"));
+const UsernameSearch = lazy(() => import("./UsernameSearch.jsx"));
+
+function readContactsPanelState() {
+  try {
+    return {
+      mounted: window.sessionStorage.getItem(`${CONTACTS_PANEL_KEY}.initialized`) === "true",
+      open: window.sessionStorage.getItem(CONTACTS_PANEL_KEY) === "open",
+    };
+  } catch {
+    return { mounted: false, open: false };
+  }
+}
 
 function readThemePreference() {
   try {
@@ -30,6 +62,13 @@ function readThemePreference() {
   return window.matchMedia?.("(prefers-color-scheme: light)").matches
     ? "light"
     : "dark";
+}
+
+function getMeetingDisplayName(user) {
+  const candidate = (user?.displayName || user?.email?.split("@")[0] || "")
+    .replace(/\p{N}/gu, "")
+    .trim();
+  return candidate.length >= 4 ? candidate : "Meeting member";
 }
 
 function DigitalClock() {
@@ -60,6 +99,20 @@ function DigitalClock() {
 }
 
 export default function MeetingApp() {
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [authUser, setAuthUser] = useState(null);
+  const [pendingInviteCount, setPendingInviteCount] = useState(0);
+  const [incomingCall, setIncomingCall] = useState(null);
+  const [answeringCall, setAnsweringCall] = useState(false);
+  const [directCall, setDirectCall] = useState(null);
+  const [callError, setCallError] = useState("");
+  const [contactsPanel, setContactsPanel] = useState(readContactsPanelState);
+  const openContacts = useCallback(() => {
+    setContactsPanel({ mounted: true, open: true });
+  }, []);
+  const closeContacts = useCallback(() => {
+    setContactsPanel((current) => ({ ...current, open: false }));
+  }, []);
   const [theme, setTheme] = useState(readThemePreference);
   const toggleTheme = useCallback(() => {
     setTheme((currentTheme) => {
@@ -94,8 +147,69 @@ export default function MeetingApp() {
   const [optionsOpen, setOptionsOpen] = useState(initialSession.pickerOpen);
   useEffect(() => installInteractionFeedback(), []);
   useEffect(() => {
+    if (!firebaseAuth || !firebaseDb) return undefined;
+    let stopCalls = () => {};
+    let stopInvites = () => {};
+    const stopAuth = onAuthStateChanged(
+      firebaseAuth,
+      (currentUser) => {
+        setAuthUser(currentUser);
+        stopCalls();
+        stopInvites();
+        setIncomingCall(null);
+        setPendingInviteCount(0);
+        if (!currentUser) return;
+        stopCalls = onSnapshot(
+          query(
+            collection(firebaseDb, "directCalls"),
+            where("toUid", "==", currentUser.uid),
+            limit(20),
+          ),
+          (snapshot) => {
+            const ringing = snapshot.docs
+              .map((entry) => ({ id: entry.id, ...entry.data() }))
+              .filter((call) => call.status === "ringing" && /^\d{6}$/.test(call.roomCode || ""))
+              .sort((first, second) => (second.createdAt?.toMillis?.() || 0) - (first.createdAt?.toMillis?.() || 0));
+            setIncomingCall(ringing[0] || null);
+          },
+          (error) => setCallError(`Could not check incoming calls: ${describeFirebaseError(error)}`),
+        );
+        stopInvites = onSnapshot(
+          query(
+            collection(firebaseDb, "invites"),
+            where("toUid", "==", currentUser.uid),
+            limit(50),
+          ),
+          (snapshot) =>
+            setPendingInviteCount(
+              snapshot.docs.filter((entry) => entry.data().status === "pending").length,
+            ),
+          (error) => setCallError(`Could not check contact invitations: ${describeFirebaseError(error)}`),
+        );
+      },
+      (error) => setCallError(`Could not check sign-in status: ${describeFirebaseError(error)}`),
+    );
+    return () => {
+      stopAuth();
+      stopCalls();
+      stopInvites();
+    };
+  }, []);
+  useEffect(() => {
     saveMeetingSession({ view, minimized, pickerOpen: optionsOpen });
   }, [view, minimized, optionsOpen]);
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        `${CONTACTS_PANEL_KEY}.initialized`,
+        String(contactsPanel.mounted),
+      );
+      window.sessionStorage.setItem(
+        CONTACTS_PANEL_KEY,
+        contactsPanel.open ? "open" : "closed",
+      );
+    } catch {}
+  }, [contactsPanel]);
   useEffect(() => {
     if (sharedJoinCode && view === "group") setSharedJoinCode("");
   }, [sharedJoinCode, view]);
@@ -119,6 +233,86 @@ export default function MeetingApp() {
     setView("group");
     setMinimized(false);
   }
+
+  async function startDirectCall(contact, callType) {
+    if (!authUser || !firebaseDb)
+      throw new Error("Sign in to call a connected contact.");
+    setCallError("");
+    const call = await addDoc(collection(firebaseDb, "directCalls"), {
+      fromUid: authUser.uid,
+      toUid: contact.uid,
+      fromName:
+        (authUser.displayName || authUser.email?.split("@")[0] || "").trim().length >= 2
+          ? authUser.displayName || authUser.email?.split("@")[0]
+          : "Meeting member",
+      toName: contact.displayName || "Meeting member",
+      callType,
+      status: "ringing",
+      roomCode: "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const meetingName = getMeetingDisplayName(authUser);
+    const nextCall = { callId: call.id, role: "caller", callType, displayName: meetingName };
+    setDirectCall(nextCall);
+    setContactsPanel((current) => ({ ...current, open: false }));
+    saveMeetingSession({
+      view: "single",
+      minimized: false,
+      mode: "create",
+      name: meetingName,
+      code: "",
+      roomCode: "",
+    });
+    setView("single");
+    setMinimized(false);
+    return true;
+  }
+
+  async function answerDirectCall(accept) {
+    if (!incomingCall || !firebaseDb || !authUser || answeringCall) return;
+    setCallError("");
+    setAnsweringCall(true);
+    try {
+      const callRef = doc(firebaseDb, "directCalls", incomingCall.id);
+      if (!accept) {
+        await updateDoc(callRef, {
+          status: "declined",
+          updatedAt: serverTimestamp(),
+        });
+        setIncomingCall(null);
+        return;
+      }
+      await updateDoc(callRef, {
+        status: "accepted",
+        updatedAt: serverTimestamp(),
+      });
+      const meetingName = getMeetingDisplayName(authUser);
+      setDirectCall({
+        callId: incomingCall.id,
+        role: "callee",
+        callType: incomingCall.callType,
+        code: incomingCall.roomCode,
+        displayName: meetingName,
+      });
+      setContactsPanel((current) => ({ ...current, open: false }));
+      saveMeetingSession({
+        view: "single",
+        minimized: false,
+        mode: "join",
+        name: meetingName,
+        code: incomingCall.roomCode,
+        roomCode: "",
+      });
+      setView("single");
+      setMinimized(false);
+      setIncomingCall(null);
+    } catch (error) {
+      setCallError(`Could not answer the call: ${describeFirebaseError(error)}`);
+    } finally {
+      setAnsweringCall(false);
+    }
+  }
   return (
     <>
       {view !== "home" && (
@@ -128,6 +322,7 @@ export default function MeetingApp() {
           theme={theme}
           onToggleTheme={toggleTheme}
           initialSession={sharedJoinCode ? initialSession : readMeetingSession()}
+          directCall={directCall}
           minimized={minimized}
           onMinimize={() => setMinimized(true)}
           onRestore={() => setMinimized(false)}
@@ -141,6 +336,7 @@ export default function MeetingApp() {
             });
             setView("home");
             setMinimized(false);
+            setDirectCall(null);
           }}
         />
       )}
@@ -155,6 +351,29 @@ export default function MeetingApp() {
             theme={theme}
             onToggle={toggleTheme}
           />
+          <button
+            className="theme-toggle hero-account-toggle"
+            type="button"
+            aria-label="Sign in or create an account"
+            title="Sign in or create an account"
+            onClick={() => setAccountOpen(true)}
+          >
+            <UserRound size={17} />
+          </button>
+          <button
+            className="theme-toggle hero-contacts-toggle"
+            type="button"
+            aria-label="Open contacts and invitations"
+            title="Contacts and invitations"
+            onClick={openContacts}
+          >
+            <Users size={17} />
+            {pendingInviteCount > 0 && (
+              <span className="hero-contact-count" aria-label={`${pendingInviteCount} new invitations`}>
+                {pendingInviteCount > 9 ? "9+" : pendingInviteCount}
+              </span>
+            )}
+          </button>
           <div className="hero-brand">
             <AudioLines size={23} strokeWidth={1.7} />
             <span>
@@ -277,6 +496,15 @@ export default function MeetingApp() {
             </div>
             <h2>Create or join a meeting</h2>
             <p>Choose how you would like to get started.</p>
+            <Suspense fallback={<p className="account-loading" role="status">Loading people search…</p>}>
+              <UsernameSearch
+                label="Find a person before your meeting"
+                onSignIn={() => {
+                  closeOptions();
+                  setAccountOpen(true);
+                }}
+              />
+            </Suspense>
             <div className="meeting-choice-grid">
               <button
                 className="meeting-choice create-choice"
@@ -320,6 +548,40 @@ export default function MeetingApp() {
             </button>
           </dialog>
         </main>
+      )}
+      {accountOpen && (
+        <Suspense fallback={<p className="account-loading" role="status">Loading account…</p>}>
+          <AccountDialog open onClose={() => setAccountOpen(false)} />
+        </Suspense>
+      )}
+      {contactsPanel.mounted && (
+        <Suspense fallback={null}>
+          <ContactsDashboard
+            open={contactsPanel.open}
+            onClose={closeContacts}
+            onSignIn={() => {
+              closeContacts();
+              setAccountOpen(true);
+            }}
+            onStartMeeting={() => {
+              closeContacts();
+              choose("create");
+            }}
+            onStartCall={startDirectCall}
+            onPendingInvitesChange={setPendingInviteCount}
+          />
+        </Suspense>
+      )}
+      <DirectCallPrompt
+        call={view === "home" ? incomingCall : null}
+        onAnswer={answerDirectCall}
+        busy={answeringCall}
+      />
+      {callError && (
+        <p className="direct-call-error" role="alert">
+          {callError}
+          <button type="button" aria-label="Dismiss call notification" onClick={() => setCallError("")}>×</button>
+        </p>
       )}
     </>
   );

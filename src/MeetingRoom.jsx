@@ -42,6 +42,7 @@ import {
   VideoOff,
   X,
 } from "lucide-react";
+import { doc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore";
 import { useGroup } from "./useGroup";
 import {
   CameraTile,
@@ -56,6 +57,8 @@ import { ChatAttachments, MemberActions, MemberLocation, MeetingReactions, React
 import { SharedMediaPlayer } from "./SharedMediaPlayer";
 import { isValidMeetingName } from "../shared/meeting-content.js";
 import ThemeToggle from "./ThemeToggle.jsx";
+import { firebaseDb } from "./firebase.js";
+import { describeFirebaseError } from "./firebaseError.js";
 
 async function downloadStudentSheet(students, meetingCode) {
   const pageWidth = 1190;
@@ -751,17 +754,20 @@ export default function MeetingRoom({
   onMinimize,
   onRestore,
   initialSession = {},
+  directCall = null,
 }) {
   const group = useGroup({ meetingType });
   const sharedMediaPlayerRef = useRef(null);
   const single = meetingType === "single";
-  const [mode, setMode] = useState(initialSession.mode || null);
-  const [name, setName] = useState(initialSession.name || "");
+  const [mode, setMode] = useState(
+    initialSession.mode || (directCall?.role === "caller" ? "create" : directCall ? "join" : null),
+  );
+  const [name, setName] = useState(initialSession.name || directCall?.displayName || "");
   const [profileImage, setProfileImage] = useState("");
   const [profileImageError, setProfileImageError] = useState("");
   const [profileImageBusy, setProfileImageBusy] = useState(false);
   const [code, setCode] = useState(
-    initialSession.roomCode || initialSession.code || "",
+    directCall?.code || initialSession.roomCode || initialSession.code || "",
   );
   const [needsReconnect, setNeedsReconnect] = useState(
     Boolean(initialSession.roomCode),
@@ -790,6 +796,8 @@ export default function MeetingRoom({
   const recorderSessionRef = useRef(null);
   const recordingUrlRef = useRef(null);
   const savedRoomCode = useRef(initialSession.roomCode || "");
+  const directCallStarted = useRef("");
+  const directCallRoomCode = useRef("");
   useEffect(() => {
     const announcement = group.recordingAnnouncement;
     if (!announcement?.id || announcedRecordingId.current === announcement.id) return;
@@ -797,6 +805,53 @@ export default function MeetingRoom({
     setRecordingMessage(`${announcement.name} is recording the meeting.`);
     speakRecordingAnnouncement(announcement.name || "A participant");
   }, [group.recordingAnnouncement]);
+  useEffect(() => {
+    if (!directCall || !group.online || group.joining || group.room) return;
+    if (directCallStarted.current === directCall.callId) return;
+    if (!isValidMeetingName(name)) return;
+    directCallStarted.current = directCall.callId;
+    const mode = directCall.role === "caller" ? "create" : "join";
+    void group.enter(mode, name.trim(), directCall.code || "", profileImage);
+  }, [
+    directCall?.callId,
+    directCall?.role,
+    directCall?.code,
+    group.online,
+    group.joining,
+    group.room?.selfId,
+    name,
+    profileImage,
+  ]);
+  useEffect(() => {
+    if (!directCall || !firebaseDb) return undefined;
+    const callRef = doc(firebaseDb, "directCalls", directCall.callId);
+    return onSnapshot(
+      callRef,
+      (snapshot) => {
+        if (!snapshot.exists()) return;
+        const status = snapshot.data().status;
+        if (["declined", "ended", "failed"].includes(status) && group.room) {
+          group.leave();
+          onBack?.();
+        }
+      },
+      (callError) =>
+        group.setError(`Could not track this call: ${describeFirebaseError(callError)}`),
+    );
+  }, [directCall?.callId, group.room?.selfId, onBack]);
+  useEffect(() => {
+    if (!directCall || !group.room?.code || !firebaseDb) return;
+    if (directCallRoomCode.current === group.room.code) return;
+    directCallRoomCode.current = group.room.code;
+    const updates = {
+      roomCode: group.room.code,
+      updatedAt: serverTimestamp(),
+    };
+    if (directCall.role === "callee") updates.status = "active";
+    void updateDoc(doc(firebaseDb, "directCalls", directCall.callId), updates).catch(
+      (callError) => group.setError(`Could not connect this call to your contact: ${describeFirebaseError(callError)}`),
+    );
+  }, [directCall?.callId, directCall?.role, group.room?.code]);
   async function selectProfileImage(event) {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -1008,6 +1063,13 @@ export default function MeetingRoom({
   }
   function leave() {
     group.leave();
+    if (directCall && firebaseDb)
+      void updateDoc(doc(firebaseDb, "directCalls", directCall.callId), {
+        status: "ended",
+        updatedAt: serverTimestamp(),
+      }).catch((callError) =>
+        group.setError(`Could not notify your contact that the call ended: ${describeFirebaseError(callError)}`),
+      );
     setNeedsReconnect(false);
     savedRoomCode.current = "";
     setMode(null);
