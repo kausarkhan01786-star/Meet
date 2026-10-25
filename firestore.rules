@@ -68,9 +68,10 @@ service cloud.firestore {
         && request.resource.data.email == resource.data.email
         && request.resource.data.photoURL is string
         && request.resource.data.photoURL.size() <= 2048
-        && ((!resource.data.keys().hasAny(["createdAt"])
-            && !request.resource.data.keys().hasAny(["createdAt"]))
+        && (!resource.data.keys().hasAny(["createdAt"])
           || request.resource.data.createdAt == resource.data.createdAt)
+        && (!request.resource.data.keys().hasAny(["createdAt"])
+          || request.resource.data.createdAt is timestamp)
         && request.resource.data.updatedAt is timestamp;
       allow delete: if false;
     }
@@ -119,9 +120,10 @@ service cloud.firestore {
         && request.resource.data.photoURL is string
         && request.resource.data.photoURL.size() <= 2048
         && request.resource.data.updatedAt is timestamp
-        && ((!resource.data.keys().hasAny(["createdAt"])
-            && !request.resource.data.keys().hasAny(["createdAt"]))
-          || request.resource.data.createdAt == resource.data.createdAt);
+        && (!resource.data.keys().hasAny(["createdAt"])
+          || request.resource.data.createdAt == resource.data.createdAt)
+        && (!request.resource.data.keys().hasAny(["createdAt"])
+          || request.resource.data.createdAt is timestamp);
       allow delete: if false;
     }
 
@@ -285,10 +287,7 @@ service cloud.firestore {
         && request.resource.data.roomCode == ""
         && request.resource.data.createdAt is timestamp
         && request.resource.data.updatedAt is timestamp
-        && exists(/databases/$(database)/documents/connections/$(connectionDocumentId(request.auth.uid, request.resource.data.toUid)))
-        && get(/databases/$(database)/documents/connections/$(connectionDocumentId(request.auth.uid, request.resource.data.toUid))).data.status == "accepted"
-        && request.auth.uid in get(/databases/$(database)/documents/connections/$(request.resource.data.toUid, request.auth.uid)).data.members
-        && request.resource.data.toUid in get(/databases/$(database)/documents/connections/$(request.auth.uid, request.resource.data.toUid)).data.members;
+        && isConnectionMember(request.auth.uid, request.resource.data.toUid);
       allow update: if signedIn()
         && (resource.data.fromUid == request.auth.uid
           || resource.data.toUid == request.auth.uid)

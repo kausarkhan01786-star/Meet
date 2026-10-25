@@ -64,7 +64,7 @@ To enable accounts:
 
 If Firebase is not configured, the account panel explains what is missing and the meeting features continue to work. Firebase Console setup, authorized domains, Firestore/Storage/Realtime Database provisioning, rule deployment and production credentials are deployment prerequisites and cannot be completed from this repository alone.
 
-If profile save reports Firestore unavailable/offline, confirm Cloud Firestore is created in project `meeting-app-f7c9c`, deploy the included Firestore rules, check the browser has working access to `firestore.googleapis.com`, disable any blocking privacy extension for the site, and reload/retry. Firebase Auth sign-in can succeed even when Firestore is unavailable; the app reports profile storage errors separately.
+If profile save reports Firestore unavailable/offline, confirm Cloud Firestore is created in project `meeting-app-f7c9c`, check the browser has working access to `firestore.googleapis.com`, disable any blocking privacy extension for the site, and reload/retry. If it reports that Firebase security rules rejected the request, deploy the latest `firestore.rules`; `database.rules.json` controls online presence, not profile saves. Firebase Auth sign-in can succeed even when Firestore is unavailable or its rules deny a write. Changes to the local rules file take effect only after deployment.
 
 ## Camera Video Calls
 

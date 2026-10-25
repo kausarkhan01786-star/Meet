@@ -19,6 +19,7 @@ import {
 import { firebaseDb } from "./firebase.js";
 import { describeFirebaseError } from "./firebaseError.js";
 import { getConnectionId } from "./contactData.js";
+import { playFeedback } from "./feedback.js";
 
 export default function DirectConversation({
   user,
@@ -97,6 +98,7 @@ export default function DirectConversation({
         },
       );
       setDraft("");
+      playFeedback("sent");
     } catch (sendError) {
       setError(`Could not send message: ${describeFirebaseError(sendError)}`);
     } finally {

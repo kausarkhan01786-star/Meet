@@ -6,7 +6,13 @@ import {
   readMeetingSession,
   saveMeetingSession,
 } from "../src/meetingSession.js";
-import { SOUND_CUES, playFeedback, setSoundsEnabled } from "../src/feedback.js";
+import {
+  SOUND_CUES,
+  playFeedback,
+  setSoundsEnabled,
+  startRingtone,
+  stopRingtone,
+} from "../src/feedback.js";
 
 test("interaction cues are short, distinct and safe when sound is disabled", () => {
   assert.deepEqual(Object.keys(SOUND_CUES), [
@@ -14,12 +20,13 @@ test("interaction cues are short, distinct and safe when sound is disabled", () 
     "connected",
     "ended",
     "sent",
+    "admission",
   ]);
   for (const notes of Object.values(SOUND_CUES)) {
     assert.ok(
       notes.every(
         ([frequency, offset, duration]) =>
-          frequency >= 200 && frequency <= 1500 && offset + duration < 0.5,
+          frequency >= 200 && frequency <= 1500 && offset + duration < 0.8,
       ),
     );
   }
@@ -27,6 +34,36 @@ test("interaction cues are short, distinct and safe when sound is disabled", () 
   assert.equal(playFeedback("connected"), false);
   setSoundsEnabled(true);
   assert.equal(playFeedback("unknown"), false);
+});
+
+test("incoming-call ringtone repeats only when enabled and stops cleanly", () => {
+  const originalSetInterval = globalThis.setInterval;
+  const originalClearInterval = globalThis.clearInterval;
+  const scheduled = [];
+  const cleared = [];
+  globalThis.setInterval = (callback, delay) => {
+    const timer = { callback, delay };
+    scheduled.push(timer);
+    return timer;
+  };
+  globalThis.clearInterval = (timer) => cleared.push(timer);
+  try {
+    setSoundsEnabled(false);
+    startRingtone();
+    assert.equal(scheduled.length, 0);
+
+    setSoundsEnabled(true);
+    const stop = startRingtone();
+    assert.equal(scheduled.length, 1);
+    assert.equal(scheduled[0].delay, 3000);
+    stop();
+    assert.deepEqual(cleared, [scheduled[0]]);
+  } finally {
+    stopRingtone();
+    setSoundsEnabled(true);
+    globalThis.setInterval = originalSetInterval;
+    globalThis.clearInterval = originalClearInterval;
+  }
 });
 
 test("meeting view and reconnect details survive a tab storage round trip", () => {

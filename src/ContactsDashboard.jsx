@@ -403,6 +403,11 @@ export default function ContactsDashboard({
               Online indicators need a Firebase Realtime Database URL in VITE_FIREBASE_DATABASE_URL.
             </p>
           )}
+          {presence.error && (
+            <p className="contacts-subtle-copy" role="status">
+              {presence.error}
+            </p>
+          )}
 
           <form className="contacts-invite-form" onSubmit={sendInvitation}>
             <label htmlFor="contact-invite-email">Or invite someone by email</label>
@@ -444,7 +449,20 @@ export default function ContactsDashboard({
               <LoadingState label="Loading contacts…" compact />
             ) : visibleContacts.length ? (
               visibleContacts.map((contact) => {
-                const isOnline = Boolean(presence.online[contact.uid]);
+                const presenceAvailable =
+                  presence.configured &&
+                  presence.connected &&
+                  Object.hasOwn(presence.online, contact.uid);
+                const isOnline = presenceAvailable
+                  ? presence.online[contact.uid]
+                  : null;
+                const presenceLabel = isOnline === null
+                  ? presence.configured
+                    ? "Checking status…"
+                    : "Presence unavailable"
+                  : isOnline
+                    ? "Online now"
+                    : "Offline";
                 return (
                   <article className="contact-row" key={contact.uid}>
                     <span className="contact-avatar">
@@ -454,14 +472,14 @@ export default function ContactsDashboard({
                         <CircleUserRound size={20} />
                       )}
                       <i
-                        className={isOnline ? "is-online" : ""}
-                        aria-label={isOnline ? "Online" : "Offline"}
-                        title={isOnline ? "Online" : "Offline"}
+                        className={isOnline === null ? "is-unknown" : isOnline ? "is-online" : ""}
+                        aria-label={presenceLabel}
+                        title={presenceLabel}
                       />
                     </span>
                     <span className="contact-copy">
                       <strong>{contact.displayName || "Loading profile…"}</strong>
-                      <small>{isOnline ? "Online now" : "Offline"}</small>
+                      <small>{presenceLabel}</small>
                     </span>
                     <button
                       className="contact-chat-button"

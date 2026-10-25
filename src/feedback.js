@@ -22,6 +22,7 @@ export const SOUND_CUES = {
 
 let context;
 let enabled;
+let ringtoneTimer;
 const lastPlayed = new Map();
 
 export function getSoundsEnabled() {
@@ -109,6 +110,55 @@ export function playFeedback(cue = "click") {
     return true;
   } catch {
     return false;
+  }
+}
+
+function playTelephoneRing() {
+  if (!getSoundsEnabled()) return;
+  try {
+    const audio = audioContext();
+    if (!audio) return;
+    if (audio.state === "suspended") {
+      void audio.resume().then(() => {
+        if (audio.state === "running") playTelephoneRing();
+      }).catch(() => {});
+      return;
+    }
+    if (audio.state !== "running") return;
+    const start = audio.currentTime;
+    for (const frequency of [440, 480]) {
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.setValueAtTime(frequency, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.045, start + 0.015);
+      gain.gain.setValueAtTime(0.045, start + 0.38);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.42);
+      oscillator.connect(gain);
+      gain.connect(audio.destination);
+      oscillator.onended = () => {
+        oscillator.disconnect();
+        gain.disconnect();
+      };
+      oscillator.start(start);
+      oscillator.stop(start + 0.43);
+    }
+  } catch {}
+}
+
+export function startRingtone() {
+  stopRingtone();
+  if (!getSoundsEnabled()) return stopRingtone;
+  playTelephoneRing();
+  ringtoneTimer = globalThis.setInterval(playTelephoneRing, 3000);
+  return stopRingtone;
+}
+
+export function stopRingtone() {
+  if (ringtoneTimer !== undefined) {
+    globalThis.clearInterval(ringtoneTimer);
+    ringtoneTimer = undefined;
   }
 }
 

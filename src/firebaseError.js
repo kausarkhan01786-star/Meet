@@ -11,7 +11,7 @@ export function describeFirebaseError(error) {
     "auth/user-not-found": "No account was found for this email.",
     "auth/wrong-password": "Email or password is incorrect.",
     "failed-precondition": "Cloud Firestore is not ready. Create the Firestore database in Firebase Console, then try again.",
-    "permission-denied": "Firebase rejected this request. Deploy the latest firestore.rules and database.rules.json, then confirm this account is signed in.",
+    "permission-denied": "Firebase security rules rejected this request. For profile saves, check that the latest firestore.rules are deployed; database.rules.json does not control profile saves.",
     "unavailable": "Firebase Cloud Firestore could not be reached. Check your internet connection, Firestore database setup and browser privacy extensions, then try again.",
     "unauthenticated": "Your Firebase sign-in expired. Sign out, sign in again and retry.",
   };

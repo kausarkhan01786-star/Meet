@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { AudioLines, LoaderCircle, Phone, Video, X } from "lucide-react";
+import { getSoundsEnabled, startRingtone, stopRingtone } from "./feedback.js";
 
 export default function DirectCallPrompt({ call, onAnswer, busy = false }) {
   const dialogRef = useRef(null);
@@ -9,6 +10,20 @@ export default function DirectCallPrompt({ call, onAnswer, busy = false }) {
       dialogRef.current.showModal();
     else if (!call && dialogRef.current?.open) dialogRef.current.close();
   }, [call]);
+
+  useEffect(() => {
+    if (!call) return undefined;
+    startRingtone();
+    const syncSoundPreference = () => {
+      if (getSoundsEnabled()) startRingtone();
+      else stopRingtone();
+    };
+    window.addEventListener("meeting-sound-preference", syncSoundPreference);
+    return () => {
+      window.removeEventListener("meeting-sound-preference", syncSoundPreference);
+      stopRingtone();
+    };
+  }, [call?.id]);
 
   return (
     <dialog

@@ -13,9 +13,13 @@ test("Firestore connection failures explain the required checks", () => {
   );
 });
 
-test("Firestore rules failures point to the deployed rules", () => {
+test("permission failures point to the Firestore rules used by profile saves", () => {
   assert.match(
     describeFirebaseError({ code: "permission-denied" }),
-    /Deploy the latest firestore\.rules/,
+    /latest firestore\.rules/,
+  );
+  assert.match(
+    describeFirebaseError({ code: "permission-denied" }),
+    /database\.rules\.json does not control profile saves/,
   );
 });
