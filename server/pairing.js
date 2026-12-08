@@ -528,6 +528,25 @@ export function createPairingService({
           poll.votes.set(socket.memberId, message.optionId);
           poll.counts.set(message.optionId, (poll.counts.get(message.optionId) || 0) + 1);
           broadcastGroup(group, (viewer) => groupState(group, viewer));
+        } else if (message.type === "group-transcript") {
+          const group = groups.get(socket.groupCode);
+          if (!group) return;
+          const text = typeof message.text === "string" ? message.text.trim().slice(0, 500) : "";
+          if (!text || !["bn", "en"].includes(message.lang)) return;
+          socket.transcriptTimes = (socket.transcriptTimes || []).filter((time) => time > Date.now() - 10_000);
+          if (socket.transcriptTimes.length >= 80) return;
+          socket.transcriptTimes.push(Date.now());
+          broadcastGroup(group, {
+            type: "group-transcript",
+            id: randomUUID(),
+            senderId: socket.memberId,
+            name: socket.memberName,
+            text,
+            lang: message.lang,
+            gender: message.gender === "female" ? "female" : "male",
+            final: message.final === true,
+            sentAt: Date.now(),
+          }, socket);
         } else if (message.type === "group-chat") {
           const group = groups.get(socket.groupCode);
           if (!group) return;
