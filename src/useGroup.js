@@ -92,6 +92,7 @@ export function useGroup({ meetingType = "group" } = {}) {
   const [error, setError] = useState("");
   const [messages, setMessages] = useState([]);
   const [transcripts, setTranscripts] = useState([]);
+  const [dubbingSignal, setDubbingSignal] = useState(null);
   const [self, setSelf] = useState(null);
   const [reactions, setReactions] = useState([]);
   const [recordingParticipants, setRecordingParticipants] = useState([]);
@@ -528,6 +529,8 @@ export function useGroup({ meetingType = "group" } = {}) {
             setRecordingAnnouncement(message);
           } else if (message.type === "group-transcript" && roomRef.current) {
             setTranscripts((current) => [...current.slice(-49), message]);
+          } else if (message.type === "group-dubbing" && roomRef.current) {
+            setDubbingSignal({ ...message, receivedAt: Date.now() });
           } else if (message.type === "group-chat" && roomRef.current) {
             if (message.senderId === roomRef.current.selfId)
               playFeedback("sent");
@@ -909,6 +912,10 @@ export function useGroup({ meetingType = "group" } = {}) {
       }
     }
   }
+  function sendDubbing({ active, lang }) {
+    if (!roomRef.current) return false;
+    return send({ type: "group-dubbing", active, lang });
+  }
   function sendTranscript({ text, lang, gender, final }) {
     if (!roomRef.current || !text) return false;
     return send({ type: "group-transcript", text, lang, gender, final });
@@ -1055,6 +1062,8 @@ export function useGroup({ meetingType = "group" } = {}) {
     messages,
     transcripts,
     sendTranscript,
+    dubbingSignal,
+    sendDubbing,
     sendMessage,
     sendFile,
     self,

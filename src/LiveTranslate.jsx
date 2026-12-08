@@ -1,94 +1,50 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Languages, X } from "lucide-react";
+import { apiUrl } from "./serverUrl.js";
 
-// Live Bangla <-> English translation for meetings.
-// Each participant picks the language they speak. Their browser recognises
-// their own microphone speech, sends the text through the signalling server,
-// and every other participant translates it into their own language, shows it
-// as a caption and (optionally) speaks it with a male/female voice.
+// Live voice dubbing (Bangla <-> English) with Gemini Live Translate.
+// Each participant picks the language they want to HEAR. Other members'
+// audio is streamed to Gemini, which returns dubbed audio in that language
+// while replicating the speaker's tone, pacing and pitch — like YouTube
+// auto-dub. Original voices are muted while dubbing is on.
 
 const LANGUAGES = {
-  bn: { label: "বাংলা", recognition: "bn-BD", speech: "bn-BD" },
-  en: { label: "English", recognition: "en-US", speech: "en-US" },
+  bn: { label: "বাংলা" },
+  en: { label: "English" },
 };
+const MODEL = "gemini-4-live-translate";
 
-const FEMALE_VOICE_HINTS = ["female", "zira", "samantha", "aria", "jenny", "neerja", "kalpana", "veena", "lekha", "tanvi", "swara", "madhur"];
-const MALE_VOICE_HINTS = ["male", "david", "guy", "christopher", "eric", "prabhat", "hemant", "ravi", "madhur"];
-
-const translatorCache = new Map();
-
-async function getTranslator(source, target) {
-  const key = `${source}-${target}`;
-  if (translatorCache.has(key)) return translatorCache.get(key);
-  let translator = null;
-  if (typeof window !== "undefined" && "Translator" in window) {
-    try {
-      const options = { sourceLanguage: source, targetLanguage: target };
-      const availability = await window.Translator.availability(options);
-      if (availability !== "unavailable") translator = await window.Translator.create(options);
-    } catch {
-      translator = null;
-    }
+function floatToPcm16Base64(float32) {
+  const buffer = new ArrayBuffer(float32.length * 2);
+  const view = new DataView(buffer);
+  for (let i = 0; i < float32.length; i += 1) {
+    const sample = Math.max(-1, Math.min(1, float32[i]));
+    view.setInt16(i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
   }
-  translatorCache.set(key, translator);
-  return translator;
+  let binary = "";
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
 }
 
-async function translateText(text, source, target) {
-  if (!text || source === target) return text;
-  const translator = await getTranslator(source, target);
-  if (translator) {
-    try {
-      return await translator.translate(text);
-    } catch {
-      // fall through to the network fallback
-    }
-  }
-  try {
-    const response = await fetch(
-      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${source}|${target}`,
-    );
-    const data = await response.json();
-    const translated = data?.responseData?.translatedText || "";
-    if (translated && !/MYMEMORY WARNING/i.test(translated)) return translated;
-  } catch {
-    // keep the original text
-  }
-  return text;
-}
-
-function pickVoice(lang, gender) {
-  const voices = window.speechSynthesis?.getVoices() || [];
-  const matching = voices.filter((voice) => voice.lang?.toLowerCase().startsWith(lang));
-  if (!matching.length) return null;
-  const hints = gender === "female" ? FEMALE_VOICE_HINTS : MALE_VOICE_HINTS;
-  const otherHints = gender === "female" ? MALE_VOICE_HINTS : FEMALE_VOICE_HINTS;
-  return (
-    matching.find((voice) => hints.some((hint) => voice.name.toLowerCase().includes(hint))) ||
-    matching.find((voice) => !otherHints.some((hint) => voice.name.toLowerCase().includes(hint))) ||
-    matching[0]
-  );
-}
-
-function speak(text, lang, gender) {
-  if (!text || !window.speechSynthesis) return;
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = LANGUAGES[lang].speech;
-  const voice = pickVoice(lang, gender);
-  if (voice) utterance.voice = voice;
-  // When the device has only one voice for the language, pitch separates
-  // male and female delivery.
-  utterance.pitch = gender === "female" ? 1.15 : 0.85;
-  utterance.rate = 1.02;
-  window.speechSynthesis.speak(utterance);
+function base64ToFloat32(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  const view = new DataView(bytes.buffer);
+  const float32 = new Float32Array(Math.floor(bytes.length / 2));
+  for (let i = 0; i < float32.length; i += 1) float32[i] = view.getInt16(i * 2, true) / 0x8000;
+  return float32;
 }
 
 function loadSettings() {
   try {
-    return { lang: "bn", gender: "male", speak: true, captions: true, ...JSON.parse(localStorage.getItem("meeting-live-translate") || "{}") };
+    return { lang: "bn", captions: true, ...JSON.parse(localStorage.getItem("meeting-live-dubbing") || "{}") };
   } catch {
-    return { lang: "bn", gender: "male", speak: true, captions: true };
+    return { lang: "bn", captions: true };
   }
 }
 
@@ -97,142 +53,192 @@ export default function LiveTranslate({ group }) {
   const [enabled, setEnabled] = useState(false);
   const [settings, setSettings] = useState(loadSettings);
   const [status, setStatus] = useState("");
-  const [lastHeard, setLastHeard] = useState("");
-  const [recognitionLang, setRecognitionLang] = useState("");
   const [captions, setCaptions] = useState([]);
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  const sessionsRef = useRef(new Map());
+  const playbackRef = useRef({ context: null, nextTime: 0 });
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
-  const processedRef = useRef(new Set());
-  const lastInterimSentRef = useRef(0);
-
-  const recognitionSupported = typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   useEffect(() => {
     try {
-      localStorage.setItem("meeting-live-translate", JSON.stringify(settings));
+      localStorage.setItem("meeting-live-dubbing", JSON.stringify(settings));
     } catch {
       // storage unavailable
     }
   }, [settings]);
 
-  // Recognise my own speech and send it to the room.
-  useEffect(() => {
-    if (!enabled || !group.room || group.muted) return undefined;
-    if (!recognitionSupported) {
-      setStatus("Live translation needs Chrome — speech recognition is not available in this browser.");
-      return undefined;
+  function pushCaption(id, name, text, original) {
+    if (!text) return;
+    setCaptions((current) => [...current.filter((item) => item.id !== id).slice(-2), { id, name, text, original }]);
+    window.setTimeout(() => setCaptions((current) => current.filter((item) => item.id !== id)), 9000);
+  }
+
+  function playDubbedAudio(base64) {
+    const playback = playbackRef.current;
+    if (!playback.context) {
+      playback.context = new AudioContext({ sampleRate: 24000 });
+      playback.nextTime = 0;
     }
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const recognition = new Recognition();
-    recognition.lang = recognitionLang || LANGUAGES[settings.lang].recognition;
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    let stopped = false;
-    recognition.onresult = (event) => {
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        const result = event.results[index];
-        const text = result[0]?.transcript?.trim();
-        if (!text) continue;
-        setLastHeard(text);
-        if (result.isFinal) {
-          group.sendTranscript({ text, lang: settingsRef.current.lang, gender: settingsRef.current.gender, final: true });
-          pushCaption({ id: `self-${Date.now()}`, name: "You", text, lang: settingsRef.current.lang, final: true });
-        } else if (Date.now() - lastInterimSentRef.current > 500) {
-          lastInterimSentRef.current = Date.now();
-          group.sendTranscript({ text, lang: settingsRef.current.lang, gender: settingsRef.current.gender, final: false });
-        }
-      }
-    };
-    recognition.onstart = () => setStatus("Listening… speak now.");
-    recognition.onerror = (event) => {
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setStatus("Microphone permission is needed for live translation. Allow the microphone in Chrome, then start again.");
-        setEnabled(false);
-      } else if (event.error === "language-not-supported") {
-        const fallback = settingsRef.current.lang === "bn" ? "bn-IN" : "en-GB";
-        if (recognitionLang !== fallback) {
-          setStatus(`Trying ${fallback} speech recognition…`);
-          setRecognitionLang(fallback);
-        } else {
-          setStatus("This language is not supported for speech recognition in this Chrome.");
-        }
-      } else if (event.error === "network") {
-        setStatus("Speech recognition needs an internet connection in Chrome.");
-      } else if (event.error !== "no-speech" && event.error !== "aborted") {
-        setStatus(`Speech recognition error: ${event.error}`);
-      }
-    };
-    recognition.onend = () => {
-      if (!stopped && enabledRef.current && !group.muted) {
-        try {
-          recognition.start();
-        } catch {
-          // already running
-        }
-      }
-    };
+    const context = playback.context;
+    if (context.state === "suspended") context.resume();
+    const float32 = base64ToFloat32(base64);
+    if (!float32.length) return;
+    const buffer = context.createBuffer(1, float32.length, 24000);
+    buffer.copyToChannel(float32, 0);
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    const startAt = Math.max(context.currentTime + 0.05, playback.nextTime);
+    source.start(startAt);
+    playback.nextTime = startAt + buffer.duration;
+  }
+
+  async function startSession(member) {
+    const stream = group.streams[member.id];
+    if (!stream || sessionsRef.current.has(member.id)) return;
+    const session = { closed: false };
+    sessionsRef.current.set(member.id, session);
     try {
-      recognition.start();
-    } catch {
-      // already running
-    }
-    return () => {
-      stopped = true;
-      recognition.onend = null;
-      try {
-        recognition.stop();
-      } catch {
-        // not running
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, group.room?.code, group.muted, settings.lang, recognitionLang]);
-
-  function pushCaption(caption) {
-    setCaptions((current) => [...current.filter((item) => item.id !== caption.id).slice(-2), caption]);
-    window.setTimeout(() => {
-      setCaptions((current) => current.filter((item) => item.id !== caption.id));
-    }, 9000);
-  }
-
-  // Translate and speak what other participants say.
-  useEffect(() => {
-    if (!enabled) return;
-    for (const item of group.transcripts || []) {
-      if (!item.final || processedRef.current.has(item.id)) continue;
-      processedRef.current.add(item.id);
-      if (item.senderId === group.self?.id) continue;
-      const myLang = settingsRef.current.lang;
-      translateText(item.text, item.lang, myLang).then((translated) => {
-        pushCaption({ id: item.id, name: item.name, text: translated, original: item.lang === myLang ? "" : item.text, lang: myLang, final: true });
-        if (settingsRef.current.speak && item.lang !== myLang) speak(translated, myLang, item.gender || "male");
+      const response = await fetch(apiUrl("/api/gemini-token"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetLanguageCode: settingsRef.current.lang }),
       });
+      const data = await response.json();
+      if (!response.ok || !data.token) throw new Error(data.error || "Dubbing token unavailable.");
+      if (session.closed) return;
+      const socket = new WebSocket(
+        `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(data.token)}`,
+      );
+      session.socket = socket;
+      let inputTranscript = "";
+      socket.onopen = () => {
+        socket.send(JSON.stringify({
+          setup: {
+            model: `models/${MODEL}`,
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              translationConfig: { targetLanguageCode: settingsRef.current.lang, echoTargetLanguage: false },
+            },
+          },
+        }));
+        const captureContext = new AudioContext({ sampleRate: 16000 });
+        session.captureContext = captureContext;
+        const source = captureContext.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+        const processor = captureContext.createScriptProcessor(4096, 1, 1);
+        const silent = captureContext.createGain();
+        silent.gain.value = 0;
+        processor.onaudioprocess = (event) => {
+          if (socket.readyState !== WebSocket.OPEN) return;
+          const input = event.inputBuffer.getChannelData(0);
+          socket.send(JSON.stringify({
+            realtimeInput: { audio: { data: floatToPcm16Base64(input), mimeType: "audio/pcm;rate=16000" } },
+          }));
+        };
+        source.connect(processor);
+        processor.connect(silent);
+        silent.connect(captureContext.destination);
+        setStatus(`Dubbing ${member.name} into ${LANGUAGES[settingsRef.current.lang].label}…`);
+      };
+      socket.onmessage = async (event) => {
+        try {
+          const text = typeof event.data === "string" ? event.data : await event.data.text();
+          const message = JSON.parse(text);
+          const content = message.serverContent;
+          if (content?.inputTranscription?.text) inputTranscript += content.inputTranscription.text;
+          if (content?.outputTranscription?.text) {
+            pushCaption(`${member.id}-dub`, member.name, content.outputTranscription.text, inputTranscript);
+          }
+          for (const part of content?.modelTurn?.parts || []) {
+            if (part.inlineData?.data) playDubbedAudio(part.inlineData.data);
+          }
+          if (message.goAway && !session.closed) {
+            stopSession(member.id);
+            window.setTimeout(() => {
+              if (enabledRef.current) startSession(member);
+            }, 500);
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      };
+      socket.onerror = () => setStatus("Dubbing connection error — check the Gemini key and free quota.");
+      socket.onclose = (event) => {
+        if (!session.closed && event.code !== 1000) {
+          setStatus(`Dubbing disconnected (${event.code}). ${event.reason || ""}`.trim());
+        }
+      };
+    } catch (error) {
+      sessionsRef.current.delete(member.id);
+      setStatus(error.message || "Could not start dubbing.");
+    }
+  }
+
+  function stopSession(memberId) {
+    const session = sessionsRef.current.get(memberId);
+    if (!session) return;
+    session.closed = true;
+    try {
+      session.socket?.close();
+    } catch {
+      // already closed
+    }
+    session.captureContext?.close().catch(() => {});
+    sessionsRef.current.delete(memberId);
+  }
+
+  useEffect(() => {
+    if (!enabled || !group.room) return undefined;
+    const members = group.members.filter((member) => group.streams[member.id]).slice(0, 3);
+    for (const member of members) startSession(member);
+    for (const memberId of [...sessionsRef.current.keys()]) {
+      if (!members.some((member) => member.id === memberId)) stopSession(memberId);
+    }
+    if (!members.length) setStatus("Waiting for another participant to join…");
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, group.room?.code, group.members, group.streams, settings.lang]);
+
+  const autoStartedRef = useRef(false);
+  useEffect(() => {
+    const signal = group.dubbingSignal;
+    if (!signal) return;
+    if (signal.active) {
+      // The other side started dubbing: mute their original voice here and
+      // auto-start dubbing into the opposite language so only the dubbed
+      // voice is heard.
+      setSettings((current) => ({ ...current, lang: signal.lang === "bn" ? "en" : "bn" }));
+      if (!enabledRef.current) autoStartedRef.current = true;
+      setEnabled(true);
+      setStatus(`${signal.name} started dubbing — original voice muted, dubbed voice only.`);
+    } else if (autoStartedRef.current) {
+      autoStartedRef.current = false;
+      setEnabled(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [group.transcripts, enabled]);
+  }, [group.dubbingSignal]);
 
-  const interim = enabled
-    ? [...(group.transcripts || [])].reverse().find((item) => !item.final && item.senderId !== group.self?.id)
-    : null;
-
-  async function toggleEnabled() {
+  useEffect(() => {
+    group.sendDubbing?.({ active: enabled, lang: settingsRef.current.lang });
+    window.dispatchEvent(new CustomEvent("meeting-dubbing", { detail: { active: enabled } }));
     if (!enabled) {
-      if (group.muted) {
-        setStatus("Unmuting your microphone…");
-        await group.toggleMic();
-      }
-      // Creating translators inside the click lets Chrome download the
-      // on-device language packs for both directions.
-      await Promise.all([getTranslator("bn", "en"), getTranslator("en", "bn")]);
-      window.speechSynthesis?.getVoices();
-    } else {
-      window.speechSynthesis?.cancel();
+      for (const memberId of [...sessionsRef.current.keys()]) stopSession(memberId);
       setCaptions([]);
+      setStatus("");
     }
-    setEnabled((current) => !current);
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled]);
+
+  useEffect(() => () => {
+    window.dispatchEvent(new CustomEvent("meeting-dubbing", { detail: { active: false } }));
+    for (const memberId of [...sessionsRef.current.keys()]) stopSession(memberId);
+    playbackRef.current.context?.close().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <>
@@ -240,22 +246,22 @@ export default function LiveTranslate({ group }) {
         type="button"
         className={`switch-language-button ${enabled ? "is-active" : ""}`}
         onClick={() => setOpen((current) => !current)}
-        title="Live Bangla / English translation"
+        title="Live voice dubbing Bangla / English"
       >
         <Languages size={15} />
         <span>Switch Language</span>
         <strong>{settings.lang === "bn" ? "বাংলা" : "EN"}</strong>
       </button>
       {open && createPortal(
-        <div className="live-translate-panel" role="dialog" aria-label="Live translation settings">
+        <div className="live-translate-panel" role="dialog" aria-label="Live dubbing settings">
           <div className="live-translate-heading">
-            <strong>Live translation</strong>
+            <strong>Live voice dubbing</strong>
             <button type="button" className="m-icon" aria-label="Close language settings" onClick={() => setOpen(false)}>
               <X size={15} />
             </button>
           </div>
-          <p>Choose the language you speak. Others hear and read it in their language, and you hear theirs in yours.</p>
-          <div className="live-translate-row" role="group" aria-label="My language">
+          <p>Pick the language you want to hear. Everyone else is dubbed into it in their own voice, like YouTube auto-dub. They pick their language on their side.</p>
+          <div className="live-translate-row" role="group" aria-label="I want to hear">
             {Object.entries(LANGUAGES).map(([code, language]) => (
               <button
                 key={code}
@@ -267,26 +273,6 @@ export default function LiveTranslate({ group }) {
               </button>
             ))}
           </div>
-          <div className="live-translate-row" role="group" aria-label="My voice">
-            {["male", "female"].map((gender) => (
-              <button
-                key={gender}
-                type="button"
-                className={settings.gender === gender ? "is-selected" : ""}
-                onClick={() => setSettings((current) => ({ ...current, gender }))}
-              >
-                {gender === "male" ? "Male voice" : "Female voice"}
-              </button>
-            ))}
-          </div>
-          <label className="live-translate-check">
-            <input
-              type="checkbox"
-              checked={settings.speak}
-              onChange={(event) => setSettings((current) => ({ ...current, speak: event.target.checked }))}
-            />
-            Speak the translation aloud
-          </label>
           <label className="live-translate-check">
             <input
               type="checkbox"
@@ -295,38 +281,22 @@ export default function LiveTranslate({ group }) {
             />
             Show translated captions
           </label>
-          <button type="button" className="live-translate-toggle" onClick={toggleEnabled}>
-            {enabled ? "Stop live translation" : "Start live translation"}
+          <button type="button" className="live-translate-toggle" onClick={() => setEnabled((current) => !current)}>
+            {enabled ? "Stop dubbing" : "Start dubbing"}
           </button>
-          {enabled && group.muted && <p className="live-translate-status">Your microphone is muted — unmute to be translated.</p>}
           {status && <p className="live-translate-status">{status}</p>}
-          {lastHeard && <p className="live-translate-heard">Heard: {lastHeard}</p>}
-          <button
-            type="button"
-            className="live-translate-row-test"
-            onClick={() => speak(settings.lang === "bn" ? "হ্যালো, আমি অনুবাদ পরীক্ষা করছি।" : "Hello, I am testing the translation voice.", settings.lang, settings.gender)}
-          >
-            Test my voice
-          </button>
-          {!recognitionSupported && <p className="live-translate-status">Use Chrome for live translation — this browser cannot recognise speech.</p>}
         </div>,
         document.body,
       )}
-      {enabled && settings.captions && (captions.length > 0 || interim) && createPortal(
+      {enabled && settings.captions && captions.length > 0 && createPortal(
         <div className="live-translate-captions" aria-live="polite">
           {captions.map((caption) => (
-            <p key={caption.id} lang={caption.lang}>
+            <p key={caption.id} lang={settings.lang}>
               <strong>{caption.name}: </strong>
               {caption.text}
               {caption.original && <small>{caption.original}</small>}
             </p>
           ))}
-          {interim && (
-            <p className="is-interim" lang={interim.lang}>
-              <strong>{interim.name}: </strong>
-              {interim.text}
-            </p>
-          )}
         </div>,
         document.body,
       )}

@@ -777,6 +777,8 @@ export default function MeetingRoom({
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [speakersMuted, setSpeakersMuted] = useState(false);
+  const [dubbingActive, setDubbingActive] = useState(false);
+  useEffect(() => { const onDubbing = (event) => setDubbingActive(Boolean(event.detail?.active)); window.addEventListener("meeting-dubbing", onDubbing); return () => window.removeEventListener("meeting-dubbing", onDubbing); }, []);
   const [chatOpen, setChatOpen] = useState(
     () => initialSession.chatOpen ?? window.innerWidth > 1050,
   );
@@ -1744,7 +1746,7 @@ export default function MeetingRoom({
             <div key={member.id}>
               <MemberAudio
                 stream={group.streams[member.id]}
-                muted={speakersMuted}
+                muted={speakersMuted || dubbingActive}
                 name={member.name}
               />
             </div>
