@@ -248,7 +248,9 @@ if (publicOrigin) console.log(`Relay public website: ${publicOrigin}`);
 // which cuts live meetings. A periodic self-request keeps it awake.
 if (publicOrigin) {
   const keepAlive = setInterval(() => {
-    fetch(`${publicOrigin}/healthz`).catch(() => {});
+    // Only while someone is connected, so free instance hours are not
+    // burned keeping an idle server awake all month.
+    if (pairing.activeSockets() > 0) fetch(`${publicOrigin}/healthz`).catch(() => {});
   }, 10 * 60 * 1000);
   keepAlive.unref();
 }

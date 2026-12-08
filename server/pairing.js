@@ -744,6 +744,7 @@ export function createPairingService({
 
   return {
     attach,
+    activeSockets: () => sockets.size,
     close() {
       clearInterval(timer);
       for (const socket of sockets) socket.terminate();
