@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { loadRtcConfiguration } from "./useCast.js";
+import { loadRtcConfiguration } from "./useCast.js"; import { signalUrl } from "./serverUrl.js";
 import { playFeedback } from "./feedback.js";
 import { speechAudioConstraints } from "./audioConstraints.js";
 import { isValidMeetingName, parseChatContent } from "../shared/meeting-content.js";
@@ -367,7 +367,7 @@ export function useGroup({ meetingType = "group" } = {}) {
   useEffect(() => {
     let active = true;
     const socket = new WebSocket(
-      `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/signal`,
+      signalUrl(),
     );
     socketRef.current = socket;
     let queue = Promise.resolve();
