@@ -42,9 +42,9 @@ function base64ToFloat32(base64) {
 
 function loadSettings() {
   try {
-    return { lang: "bn", captions: true, ...JSON.parse(localStorage.getItem("meeting-live-dubbing") || "{}") };
+    return { myLang: "bn", clientLang: "en", gender: "auto", captions: true, ...JSON.parse(localStorage.getItem("meeting-live-dubbing") || "{}") };
   } catch {
-    return { lang: "bn", captions: true };
+    return { myLang: "bn", clientLang: "en", gender: "auto", captions: true };
   }
 }
 
@@ -54,6 +54,13 @@ export default function LiveTranslate({ group }) {
   const [settings, setSettings] = useState(loadSettings);
   const [status, setStatus] = useState("");
   const [captions, setCaptions] = useState([]);
+  const [hearLang, setHearLang] = useState("bn");
+  const [voiceGender, setVoiceGender] = useState("auto");
+  const controllerRef = useRef(false);
+  const hearLangRef = useRef(hearLang);
+  hearLangRef.current = hearLang;
+  const voiceGenderRef = useRef(voiceGender);
+  voiceGenderRef.current = voiceGender;
   const sessionsRef = useRef(new Map());
   const playbackRef = useRef({ context: null, nextTime: 0 });
   const enabledRef = useRef(enabled);
@@ -104,7 +111,7 @@ export default function LiveTranslate({ group }) {
       const response = await fetch(apiUrl("/api/gemini-token"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLanguageCode: settingsRef.current.lang }),
+        body: JSON.stringify({ targetLanguageCode: hearLangRef.current, gender: voiceGenderRef.current }),
       });
       const data = await response.json();
       if (!response.ok || !data.token) throw new Error(data.error || "Dubbing token unavailable.");
@@ -122,7 +129,7 @@ export default function LiveTranslate({ group }) {
             outputAudioTranscription: {},
             generationConfig: {
               responseModalities: ["AUDIO"],
-              translationConfig: { targetLanguageCode: settingsRef.current.lang, echoTargetLanguage: false },
+              translationConfig: { targetLanguageCode: hearLangRef.current, echoTargetLanguage: false },
             },
           },
         }));
@@ -142,7 +149,7 @@ export default function LiveTranslate({ group }) {
         source.connect(processor);
         processor.connect(silent);
         silent.connect(captureContext.destination);
-        setStatus(`Dubbing ${member.name} into ${LANGUAGES[settingsRef.current.lang].label}…`);
+        setStatus(`Dubbing ${member.name} into ${LANGUAGES[hearLangRef.current].label}…`);
       };
       socket.onmessage = async (event) => {
         try {
@@ -201,31 +208,31 @@ export default function LiveTranslate({ group }) {
     if (!members.length) setStatus("Waiting for another participant to join…");
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, group.room?.code, group.members, group.streams, settings.lang]);
+  }, [enabled, group.room?.code, group.members, group.streams, hearLang, voiceGender]);
 
-  const autoStartedRef = useRef(false);
   useEffect(() => {
     const signal = group.dubbingSignal;
-    if (!signal) return;
+    if (!signal || controllerRef.current) return;
     if (signal.active) {
-      // The other side started dubbing: mute their original voice here and
-      // auto-start dubbing into the opposite language so only the dubbed
-      // voice is heard.
-      setSettings((current) => ({ ...current, lang: signal.lang === "bn" ? "en" : "bn" }));
-      if (!enabledRef.current) autoStartedRef.current = true;
+      // The host controls dubbing for everyone: mute originals here and
+      // dub into the client language the host selected. Client does nothing.
+      setHearLang(signal.clientLang);
+      setVoiceGender(signal.gender || "auto");
       setEnabled(true);
-      setStatus(`${signal.name} started dubbing — original voice muted, dubbed voice only.`);
-    } else if (autoStartedRef.current) {
-      autoStartedRef.current = false;
+      setStatus(`${signal.name} started live translation — original voice muted, dubbed voice only.`);
+    } else {
       setEnabled(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [group.dubbingSignal]);
 
   useEffect(() => {
-    group.sendDubbing?.({ active: enabled, lang: settingsRef.current.lang });
+    if (controllerRef.current) {
+      group.sendDubbing?.({ active: enabled, myLang: settingsRef.current.myLang, clientLang: settingsRef.current.clientLang, gender: settingsRef.current.gender });
+    }
     window.dispatchEvent(new CustomEvent("meeting-dubbing", { detail: { active: enabled } }));
     if (!enabled) {
+      controllerRef.current = false;
       for (const memberId of [...sessionsRef.current.keys()]) stopSession(memberId);
       setCaptions([]);
       setStatus("");
@@ -250,7 +257,7 @@ export default function LiveTranslate({ group }) {
       >
         <Languages size={15} />
         <span>Switch Language</span>
-        <strong>{settings.lang === "bn" ? "বাংলা" : "EN"}</strong>
+        <strong>{settings.myLang === "bn" ? "বাংলা" : "EN"}</strong>
       </button>
       {open && createPortal(
         <div className="live-translate-panel" role="dialog" aria-label="Live dubbing settings">
@@ -260,17 +267,23 @@ export default function LiveTranslate({ group }) {
               <X size={15} />
             </button>
           </div>
-          <p>Pick the language you want to hear. Everyone else is dubbed into it in their own voice, like YouTube auto-dub. They pick their language on their side.</p>
-          <div className="live-translate-row" role="group" aria-label="I want to hear">
+          <p>You control everything from here. The client does nothing: their original voice is muted and they only hear the dubbed voice. Stop returns to a normal meeting.</p>
+          <span className="live-translate-label">My language</span>
+          <div className="live-translate-row" role="group" aria-label="My language">
             {Object.entries(LANGUAGES).map(([code, language]) => (
-              <button
-                key={code}
-                type="button"
-                className={settings.lang === code ? "is-selected" : ""}
-                onClick={() => setSettings((current) => ({ ...current, lang: code }))}
-              >
-                {language.label}
-              </button>
+              <button key={code} type="button" className={settings.myLang === code ? "is-selected" : ""} onClick={() => setSettings((current) => ({ ...current, myLang: code, clientLang: code === "bn" ? "en" : "bn" }))}>{language.label}</button>
+            ))}
+          </div>
+          <span className="live-translate-label">Client language</span>
+          <div className="live-translate-row" role="group" aria-label="Client language">
+            {Object.entries(LANGUAGES).map(([code, language]) => (
+              <button key={code} type="button" className={settings.clientLang === code ? "is-selected" : ""} onClick={() => setSettings((current) => ({ ...current, clientLang: code }))}>{language.label}</button>
+            ))}
+          </div>
+          <span className="live-translate-label">Dubbed voice</span>
+          <div className="live-translate-row" role="group" aria-label="Dubbed voice">
+            {[["auto", "Own voice"], ["male", "Male"], ["female", "Female"]].map(([code, label]) => (
+              <button key={code} type="button" className={settings.gender === code ? "is-selected" : ""} onClick={() => setSettings((current) => ({ ...current, gender: code }))}>{label}</button>
             ))}
           </div>
           <label className="live-translate-check">
@@ -281,8 +294,17 @@ export default function LiveTranslate({ group }) {
             />
             Show translated captions
           </label>
-          <button type="button" className="live-translate-toggle" onClick={() => setEnabled((current) => !current)}>
-            {enabled ? "Stop dubbing" : "Start dubbing"}
+          <button type="button" className="live-translate-toggle" onClick={() => {
+            if (enabled) {
+              setEnabled(false);
+            } else {
+              controllerRef.current = true;
+              setHearLang(settings.myLang);
+              setVoiceGender(settings.gender);
+              setEnabled(true);
+            }
+          }}>
+            {enabled ? "Stop live translation" : "Start live translation"}
           </button>
           {status && <p className="live-translate-status">{status}</p>}
         </div>,
@@ -291,7 +313,7 @@ export default function LiveTranslate({ group }) {
       {enabled && settings.captions && captions.length > 0 && createPortal(
         <div className="live-translate-captions" aria-live="polite">
           {captions.map((caption) => (
-            <p key={caption.id} lang={settings.lang}>
+            <p key={caption.id} lang={hearLang}>
               <strong>{caption.name}: </strong>
               {caption.text}
               {caption.original && <small>{caption.original}</small>}

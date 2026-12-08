@@ -912,9 +912,9 @@ export function useGroup({ meetingType = "group" } = {}) {
       }
     }
   }
-  function sendDubbing({ active, lang }) {
+  function sendDubbing(control) {
     if (!roomRef.current) return false;
-    return send({ type: "group-dubbing", active, lang });
+    return send({ type: "group-dubbing", ...control });
   }
   function sendTranscript({ text, lang, gender, final }) {
     if (!roomRef.current || !text) return false;
