@@ -61,6 +61,7 @@ app.post("/api/gemini-token", express.json({ limit: "4kb" }), async (request, re
   response.set("Cache-Control", "no-store");
   const apiKey = process.env.GEMINI_API_KEY || "";
   const targetLanguageCode = request.body?.targetLanguageCode;
+  const voiceName = { male: "Charon", female: "Kore" }[request.body?.gender] || "";
   if (!apiKey) return response.status(503).json({ error: "Live dubbing is not configured yet (GEMINI_API_KEY missing)." });
   if (!["bn", "en"].includes(targetLanguageCode)) return response.status(400).json({ error: "Unsupported language." });
   try {
@@ -78,6 +79,7 @@ app.post("/api/gemini-token", express.json({ limit: "4kb" }), async (request, re
           generationConfig: {
             responseModalities: ["AUDIO"],
             translationConfig: { targetLanguageCode, echoTargetLanguage: false },
+            ...(voiceName ? { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } } } : {}),
           },
         },
       }),

@@ -549,13 +549,15 @@ export function createPairingService({
           }, socket);
         } else if (message.type === "group-dubbing") {
           const group = groups.get(socket.groupCode);
-          if (!group || !["bn", "en"].includes(message.lang)) return;
+          if (!group || !["bn", "en"].includes(message.myLang) || !["bn", "en"].includes(message.clientLang)) return;
           broadcastGroup(group, {
             type: "group-dubbing",
             senderId: socket.memberId,
             name: socket.memberName,
             active: message.active === true,
-            lang: message.lang,
+            myLang: message.myLang,
+            clientLang: message.clientLang,
+            gender: ["male", "female"].includes(message.gender) ? message.gender : "auto",
           }, socket);
         } else if (message.type === "group-chat") {
           const group = groups.get(socket.groupCode);
