@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Languages, X } from "lucide-react";
 
 // Live Bangla <-> English translation for meetings.
@@ -226,7 +227,7 @@ export default function LiveTranslate({ group }) {
         <span>Switch Language</span>
         <strong>{settings.lang === "bn" ? "বাংলা" : "EN"}</strong>
       </button>
-      {open && (
+      {open && createPortal(
         <div className="live-translate-panel" role="dialog" aria-label="Live translation settings">
           <div className="live-translate-heading">
             <strong>Live translation</strong>
@@ -280,9 +281,10 @@ export default function LiveTranslate({ group }) {
           </button>
           {status && <p className="live-translate-status">{status}</p>}
           {!recognitionSupported && <p className="live-translate-status">Use Chrome for live translation — this browser cannot recognise speech.</p>}
-        </div>
+        </div>,
+        document.body,
       )}
-      {enabled && settings.captions && (captions.length > 0 || interim) && (
+      {enabled && settings.captions && (captions.length > 0 || interim) && createPortal(
         <div className="live-translate-captions" aria-live="polite">
           {captions.map((caption) => (
             <p key={caption.id} lang={caption.lang}>
@@ -297,7 +299,8 @@ export default function LiveTranslate({ group }) {
               {interim.text}
             </p>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
