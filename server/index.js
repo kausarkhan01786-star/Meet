@@ -34,7 +34,7 @@ const localHttps =
   process.env.LOCAL_HTTPS === "true" ||
   (!production && process.env.LOCAL_HTTPS !== "false");
 getRtcConfig();
-app.disable("x-powered-by"); app.use("/api", (request, response, next) => { const origin = request.headers.origin; if (origin && allowedOrigins.includes(origin)) { response.set("Access-Control-Allow-Origin", origin); response.set("Vary", "Origin"); } if (request.method === "OPTIONS") return response.sendStatus(204); return next(); });
+app.disable("x-powered-by"); app.use("/api", (request, response, next) => { const origin = request.headers.origin; if (origin && allowedOrigins.includes(origin)) { response.set("Access-Control-Allow-Origin", origin); response.set("Vary", "Origin"); } response.set("Access-Control-Allow-Methods", "GET,POST,OPTIONS"); response.set("Access-Control-Allow-Headers", "Content-Type"); if (request.method === "OPTIONS") return response.sendStatus(204); return next(); });
 app.get("/healthz", (request, response) => response.json({ status: "ok" }));
 app.get("/api/rtc-config", (request, response) => {
   response.set("Cache-Control", "no-store");
@@ -56,6 +56,42 @@ function getYouTubeVideoId(value) {
     return "";
   }
 }
+
+app.post("/api/gemini-token", express.json({ limit: "4kb" }), async (request, response) => {
+  response.set("Cache-Control", "no-store");
+  const apiKey = process.env.GEMINI_API_KEY || "";
+  const targetLanguageCode = request.body?.targetLanguageCode;
+  if (!apiKey) return response.status(503).json({ error: "Live dubbing is not configured yet (GEMINI_API_KEY missing)." });
+  if (!["bn", "en"].includes(targetLanguageCode)) return response.status(400).json({ error: "Unsupported language." });
+  try {
+    const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        uses: 1,
+        expireTime: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        newSessionExpireTime: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
+        bidiGenerateContentSetup: {
+          model: `models/${process.env.GEMINI_TRANSLATE_MODEL || "gemini-4-live-translate"}`,
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            translationConfig: { targetLanguageCode, echoTargetLanguage: false },
+          },
+        },
+      }),
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok || !data.name) {
+      return response.status(502).json({ error: data?.error?.message || "Could not create dubbing session." });
+    }
+    return response.json({ token: data.name });
+  } catch {
+    return response.status(502).json({ error: "Could not reach the dubbing service." });
+  }
+});
+
 app.get("/api/media/search", async (request, response) => {
   const kind = request.query.kind === "audio" ? "audio" : request.query.kind === "video" ? "video" : "";
   const query = typeof request.query.q === "string" ? request.query.q.trim().replace(/\s+/g, " ").slice(0, 100) : "";

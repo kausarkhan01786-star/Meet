@@ -547,6 +547,16 @@ export function createPairingService({
             final: message.final === true,
             sentAt: Date.now(),
           }, socket);
+        } else if (message.type === "group-dubbing") {
+          const group = groups.get(socket.groupCode);
+          if (!group || !["bn", "en"].includes(message.lang)) return;
+          broadcastGroup(group, {
+            type: "group-dubbing",
+            senderId: socket.memberId,
+            name: socket.memberName,
+            active: message.active === true,
+            lang: message.lang,
+          }, socket);
         } else if (message.type === "group-chat") {
           const group = groups.get(socket.groupCode);
           if (!group) return;
