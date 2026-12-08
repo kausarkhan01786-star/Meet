@@ -55,6 +55,7 @@ import { saveMeetingSession } from "./meetingSession.js";
 import { saveMeetingRecording } from "./meetingRecording.js";
 import { ChatAttachments, MemberActions, MemberLocation, MeetingReactions, ReactionControls, RichMessage, RoleBadge } from "./MeetingTools";
 import { SharedMediaPlayer } from "./SharedMediaPlayer";
+import LiveTranslate from "./LiveTranslate.jsx";
 import { isValidMeetingName } from "../shared/meeting-content.js";
 import ThemeToggle from "./ThemeToggle.jsx";
 import { firebaseDb } from "./firebase.js";
@@ -1158,6 +1159,7 @@ export default function MeetingRoom({
           {group.room && (
             <>
               <h1 className="header-room-title">{title}</h1>
+              <LiveTranslate group={group} />
               <div className="room-code-box header-room-code">
                 <span>{single ? "PAIRING CODE" : "GROUP CODE"}</span>
                 <div>

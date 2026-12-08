@@ -91,6 +91,7 @@ export function useGroup({ meetingType = "group" } = {}) {
   const [mediaBusy, setMediaBusy] = useState(false);
   const [error, setError] = useState("");
   const [messages, setMessages] = useState([]);
+  const [transcripts, setTranscripts] = useState([]);
   const [self, setSelf] = useState(null);
   const [reactions, setReactions] = useState([]);
   const [recordingParticipants, setRecordingParticipants] = useState([]);
@@ -190,6 +191,7 @@ export function useGroup({ meetingType = "group" } = {}) {
     setJoining(false);
     setMediaBusy(false);
     setMessages([]);
+    setTranscripts([]);
     setSelf(null);
     setReactions([]);
     setRecordingParticipants([]);
@@ -524,6 +526,8 @@ export function useGroup({ meetingType = "group" } = {}) {
             setRecordingStopSignal((current) => current + 1);
           } else if (message.type === "group-recording-started" && roomRef.current) {
             setRecordingAnnouncement(message);
+          } else if (message.type === "group-transcript" && roomRef.current) {
+            setTranscripts((current) => [...current.slice(-49), message]);
           } else if (message.type === "group-chat" && roomRef.current) {
             if (message.senderId === roomRef.current.selfId)
               playFeedback("sent");
@@ -905,6 +909,10 @@ export function useGroup({ meetingType = "group" } = {}) {
       }
     }
   }
+  function sendTranscript({ text, lang, gender, final }) {
+    if (!roomRef.current || !text) return false;
+    return send({ type: "group-transcript", text, lang, gender, final });
+  }
   function sendMessage(input) {
     if (!roomRef.current) return false;
     if (roomRef.current.chatEnabled === false) { setError("Chat is disabled by a meeting admin."); return false; }
@@ -1045,6 +1053,8 @@ export function useGroup({ meetingType = "group" } = {}) {
       setRetry((current) => current + 1);
     },
     messages,
+    transcripts,
+    sendTranscript,
     sendMessage,
     sendFile,
     self,
