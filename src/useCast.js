@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { speechAudioConstraints } from "./audioConstraints.js";
+import { speechAudioConstraints } from "./audioConstraints.js";import { apiUrl, signalUrl } from "./serverUrl.js";
 
 export async function loadRtcConfiguration(fetchSettings = fetch) {
-  const response = await fetchSettings("/api/rtc-config", { cache: "no-store" });
+  const response = await fetchSettings(apiUrl("/api/rtc-config"), { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`Connection settings unavailable (HTTP ${response.status}). Restart the Relay server and reload both devices.`);
   }
@@ -137,7 +137,7 @@ export function useCast() {
     let reconnect;
     function connect() {
       const socket = new WebSocket(
-        `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/signal`,
+        signalUrl(),
       );
       socketRef.current = socket;
       let queue = Promise.resolve();
