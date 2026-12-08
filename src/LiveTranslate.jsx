@@ -97,6 +97,8 @@ export default function LiveTranslate({ group }) {
   const [enabled, setEnabled] = useState(false);
   const [settings, setSettings] = useState(loadSettings);
   const [status, setStatus] = useState("");
+  const [lastHeard, setLastHeard] = useState("");
+  const [recognitionLang, setRecognitionLang] = useState("");
   const [captions, setCaptions] = useState([]);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -124,7 +126,7 @@ export default function LiveTranslate({ group }) {
     }
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const recognition = new Recognition();
-    recognition.lang = LANGUAGES[settings.lang].recognition;
+    recognition.lang = recognitionLang || LANGUAGES[settings.lang].recognition;
     recognition.continuous = true;
     recognition.interimResults = true;
     let stopped = false;
@@ -133,6 +135,7 @@ export default function LiveTranslate({ group }) {
         const result = event.results[index];
         const text = result[0]?.transcript?.trim();
         if (!text) continue;
+        setLastHeard(text);
         if (result.isFinal) {
           group.sendTranscript({ text, lang: settingsRef.current.lang, gender: settingsRef.current.gender, final: true });
           pushCaption({ id: `self-${Date.now()}`, name: "You", text, lang: settingsRef.current.lang, final: true });
@@ -142,10 +145,23 @@ export default function LiveTranslate({ group }) {
         }
       }
     };
+    recognition.onstart = () => setStatus("Listening… speak now.");
     recognition.onerror = (event) => {
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setStatus("Microphone permission is needed for live translation.");
+        setStatus("Microphone permission is needed for live translation. Allow the microphone in Chrome, then start again.");
         setEnabled(false);
+      } else if (event.error === "language-not-supported") {
+        const fallback = settingsRef.current.lang === "bn" ? "bn-IN" : "en-GB";
+        if (recognitionLang !== fallback) {
+          setStatus(`Trying ${fallback} speech recognition…`);
+          setRecognitionLang(fallback);
+        } else {
+          setStatus("This language is not supported for speech recognition in this Chrome.");
+        }
+      } else if (event.error === "network") {
+        setStatus("Speech recognition needs an internet connection in Chrome.");
+      } else if (event.error !== "no-speech" && event.error !== "aborted") {
+        setStatus(`Speech recognition error: ${event.error}`);
       }
     };
     recognition.onend = () => {
@@ -159,7 +175,6 @@ export default function LiveTranslate({ group }) {
     };
     try {
       recognition.start();
-      setStatus("");
     } catch {
       // already running
     }
@@ -173,7 +188,7 @@ export default function LiveTranslate({ group }) {
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, group.room?.code, group.muted, settings.lang]);
+  }, [enabled, group.room?.code, group.muted, settings.lang, recognitionLang]);
 
   function pushCaption(caption) {
     setCaptions((current) => [...current.filter((item) => item.id !== caption.id).slice(-2), caption]);
@@ -204,6 +219,10 @@ export default function LiveTranslate({ group }) {
 
   async function toggleEnabled() {
     if (!enabled) {
+      if (group.muted) {
+        setStatus("Unmuting your microphone…");
+        await group.toggleMic();
+      }
       // Creating translators inside the click lets Chrome download the
       // on-device language packs for both directions.
       await Promise.all([getTranslator("bn", "en"), getTranslator("en", "bn")]);
@@ -279,7 +298,16 @@ export default function LiveTranslate({ group }) {
           <button type="button" className="live-translate-toggle" onClick={toggleEnabled}>
             {enabled ? "Stop live translation" : "Start live translation"}
           </button>
+          {enabled && group.muted && <p className="live-translate-status">Your microphone is muted — unmute to be translated.</p>}
           {status && <p className="live-translate-status">{status}</p>}
+          {lastHeard && <p className="live-translate-heard">Heard: {lastHeard}</p>}
+          <button
+            type="button"
+            className="live-translate-row-test"
+            onClick={() => speak(settings.lang === "bn" ? "হ্যালো, আমি অনুবাদ পরীক্ষা করছি।" : "Hello, I am testing the translation voice.", settings.lang, settings.gender)}
+          >
+            Test my voice
+          </button>
           {!recognitionSupported && <p className="live-translate-status">Use Chrome for live translation — this browser cannot recognise speech.</p>}
         </div>,
         document.body,

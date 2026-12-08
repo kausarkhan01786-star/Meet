@@ -5642,3 +5642,6 @@ select:focus {
   .switch-language-button span { display: none; }
   .live-translate-captions { bottom: 150px; }
 }
+
+.live-translate-heard { color: #d9b8f2 !important; }
+.live-translate-row-test { width: 100%; min-height: 32px; margin-top: 8px; border: 1px solid #493752; border-radius: 6px; background: #241b2c; color: #cdb9d9; font-size: 12px; cursor: pointer; }
