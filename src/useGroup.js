@@ -110,6 +110,8 @@ export function useGroup({ meetingType = "group" } = {}) {
   const [admissionRequests, setAdmissionRequests] = useState([]);
   const [admissionStatus, setAdmissionStatus] = useState(null);
   const [retry, setRetry] = useState(0);
+  const rejoinRef = useRef(null);
+  const enterRef = useRef(null);
   const socketRef = useRef(null);
   const peersRef = useRef(new Map());
   const pendingIceRef = useRef(new Map());
@@ -378,18 +380,29 @@ export function useGroup({ meetingType = "group" } = {}) {
       if (active) {
         setOnline(true);
         setError("");
+        if (rejoinRef.current) {
+          const saved = rejoinRef.current;
+          rejoinRef.current = null;
+          window.setTimeout(() => enterRef.current?.("join", saved.name, saved.code, saved.profileImage || ""), 400);
+        }
       }
     };
     socket.onerror = () => socket.close();
     socket.onclose = () => {
       if (!active) return;
-      if (roomRef.current) playFeedback("ended");
+      const wasInRoom = Boolean(roomRef.current);
+      if (wasInRoom && admissionRef.current?.code) rejoinRef.current = admissionRef.current;
       release();
       clearView();
       setOnline(false);
-      setError(
-        "Group server disconnected. Reconnect, then create or join a group again.",
-      );
+      if (wasInRoom) {
+        setError("Connection lost — reconnecting automatically…");
+        window.setTimeout(() => setRetry((current) => current + 1), 1500);
+      } else {
+        setError(
+          "Group server disconnected. Reconnect, then create or join a group again.",
+        );
+      }
     };
     socket.onmessage = (event) => {
       const currentGeneration = generation.current;
@@ -653,7 +666,7 @@ export function useGroup({ meetingType = "group" } = {}) {
   }, [retry]);
 
   async function enter(mode, name, code, profileImage = "") {
-    if (!online || busyRef.current || enteringRef.current || roomRef.current)
+    if ((!online && socketRef.current?.readyState !== WebSocket.OPEN) || busyRef.current || enteringRef.current || roomRef.current)
       return;
     const displayName = typeof name === "string" ? name.trim() : "";
     if (!isValidMeetingName(displayName))
@@ -727,6 +740,7 @@ export function useGroup({ meetingType = "group" } = {}) {
       if (currentGeneration === generation.current) busyRef.current = false;
     }
   }
+  enterRef.current = enter;
   async function replaceKind(slot, track) {
     const results = await Promise.allSettled(
       [...peersRef.current.values()].flatMap(({ peer }) =>

@@ -192,15 +192,30 @@ export default function LiveTranslate({ group }) {
         const captureContext = new AudioContext({ sampleRate: 16000 });
         session.captureContext = captureContext;
         const source = captureContext.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
-        const processor = captureContext.createScriptProcessor(4096, 1, 1);
+        const processor = captureContext.createScriptProcessor(2048, 1, 1);
         const silent = captureContext.createGain();
         silent.gain.value = 0;
+        let lastVoiceAt = 0;
+        let streamEnded = true;
         processor.onaudioprocess = (event) => {
           if (socket.readyState !== WebSocket.OPEN) return;
           const input = event.inputBuffer.getChannelData(0);
-          socket.send(JSON.stringify({
-            realtimeInput: { audio: { data: floatToPcm16Base64(input), mimeType: "audio/pcm;rate=16000" } },
-          }));
+          let sum = 0;
+          for (let i = 0; i < input.length; i += 4) sum += input[i] * input[i];
+          const rms = Math.sqrt(sum / (input.length / 4));
+          const now = Date.now();
+          if (rms > 0.012) lastVoiceAt = now;
+          // Only stream while speaking (plus a short tail). Streaming
+          // silence makes the model repeat the previous sentence.
+          if (now - lastVoiceAt < 700) {
+            streamEnded = false;
+            socket.send(JSON.stringify({
+              realtimeInput: { audio: { data: floatToPcm16Base64(input), mimeType: "audio/pcm;rate=16000" } },
+            }));
+          } else if (!streamEnded) {
+            streamEnded = true;
+            socket.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+          }
         };
         source.connect(processor);
         processor.connect(silent);
@@ -214,7 +229,11 @@ export default function LiveTranslate({ group }) {
           const content = message.serverContent;
           if (content?.inputTranscription?.text) inputTranscript += content.inputTranscription.text;
           if (content?.outputTranscription?.text) {
-            pushCaption(`${member.id}-dub`, member.name, content.outputTranscription.text, inputTranscript);
+            const text = content.outputTranscription.text.trim();
+            if (text && text !== session.lastCaption) {
+              session.lastCaption = text;
+              pushCaption(`${member.id}-dub`, member.name, text, inputTranscript);
+            }
           }
           for (const part of content?.modelTurn?.parts || []) {
             if (part.inlineData?.data) playDubbedAudio(part.inlineData.data);
