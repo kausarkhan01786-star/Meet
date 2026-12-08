@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react"; import { apiUrl } from "./serverUrl.js";
 import {
   ArrowLeft,
   ArrowRight,
@@ -271,7 +271,7 @@ function SharedMediaPanel({ group, onClose }) {
         const term = searchQuery || discoveryTerms[discoveryIndex % discoveryTerms.length];
         const params = new URLSearchParams({ kind, q: term });
         if (pageToken) params.set("pageToken", pageToken);
-        const response = await fetch(`/api/media/search?${params}`, { signal: controller.signal });
+        const response = await fetch(apiUrl(`/api/media/search?${params}`), { signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "YouTube search failed.");
         setResults((current) => pageToken ? [...current, ...(data.items || []).filter((item) => !current.some((existing) => existing.videoId === item.videoId))] : (data.items || []));
@@ -308,7 +308,7 @@ function SharedMediaPanel({ group, onClose }) {
       const host = source.hostname.replace(/^www\./i, "").toLowerCase();
       let item;
       if (["youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(host)) {
-        const response = await fetch(`/api/media/lookup?url=${encodeURIComponent(source.href)}`);
+        const response = await fetch(apiUrl(`/api/media/lookup?url=${encodeURIComponent(source.href)}`));
         item = await response.json();
         if (!response.ok) throw new Error(item.error || "Could not find this link.");
       } else {
