@@ -62,7 +62,7 @@ app.get("/api/media/search", async (request, response) => {
   const pageToken = typeof request.query.pageToken === "string" && request.query.pageToken.length <= 300 ? request.query.pageToken : "";
   const apiKey = process.env.YOUTUBE_API_KEY?.trim();
   if (!kind || !query) return response.status(400).json({ error: "Choose audio or video and enter a search." });
-  if (!apiKey) return response.status(503).json({ error: "YouTube search is not configured. Add YOUTUBE_API_KEY to the server environment." });
+  if (!apiKey) return response.status(503).json({ error: "YouTube search needs a YOUTUBE_API_KEY on the server. You can still paste a YouTube link under Direct media link and play it." });
   const cacheKey = `${kind}:${query.toLowerCase()}:${pageToken}`;
   const cached = mediaSearchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return response.json({ items: cached.items, nextPageToken: cached.nextPageToken || "" });
@@ -94,10 +94,11 @@ app.get("/api/media/lookup", async (request, response) => {
   const videoId = getYouTubeVideoId(request.query.url);
   const apiKey = process.env.YOUTUBE_API_KEY?.trim();
   if (!videoId) return response.status(400).json({ error: "Paste a valid YouTube or YouTube Music link." });
-  if (!apiKey) return response.status(503).json({ error: "YouTube search is not configured. Add YOUTUBE_API_KEY to the server environment." });
   const cacheKey = `lookup:${videoId}`;
   const cached = mediaSearchCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return response.json(cached.item);
+  if (cached && cached.expiresAt > Date.now()) return response.json(cached.item); if (!apiKey) { try { const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`; const result = await fetch(oembedUrl); if (!result.ok) return response.status(400).json({ error: "This YouTube item cannot be played inside a meeting." }); const data = await result.json(); const item = { videoId, title: data.title || "Untitled media", channel: data.author_name || "YouTube", thumbnail: data.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`, suggestedKind: "video" }; mediaSearchCache.set(cacheKey, { item, expiresAt: Date.now() + 5 * 60_000 }); while (mediaSearchCache.size > 100) mediaSearchCache.delete(mediaSearchCache.keys().next().value); return response.json(item); } catch { return response.status(502).json({ error: "Could not reach YouTube right now." }); } }
+  
+  
   try {
     const params = new URLSearchParams({ key: apiKey, part: "snippet,status", id: videoId });
     const result = await fetch(`https://www.googleapis.com/youtube/v3/videos?${params}`);
