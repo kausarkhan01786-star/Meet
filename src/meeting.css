@@ -5647,3 +5647,11 @@ select:focus {
 .live-translate-row-test { width: 100%; min-height: 32px; margin-top: 8px; border: 1px solid #493752; border-radius: 6px; background: #241b2c; color: #cdb9d9; font-size: 12px; cursor: pointer; }
 
 .live-translate-label{display:block;margin:10px 0 4px;font-size:12px;font-weight:600;opacity:.75}
+
+.language-dropdown{position:relative}
+.language-dropdown-button{display:flex;justify-content:space-between;width:100%;padding:8px 10px;border:1px solid rgba(127,127,127,.35);border-radius:8px;background:transparent;color:inherit;cursor:pointer}
+.language-dropdown-menu{position:absolute;z-index:30;left:0;right:0;top:100%;margin-top:4px;padding:6px;border:1px solid rgba(127,127,127,.35);border-radius:10px;background:var(--panel,#1c1f26);box-shadow:0 12px 32px rgba(0,0,0,.35)}
+.language-dropdown-menu input{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit}
+.language-dropdown-list{max-height:180px;overflow:auto;margin-top:6px;display:flex;flex-direction:column}
+.language-dropdown-list button{text-align:left;padding:7px 9px;border:0;border-radius:7px;background:transparent;color:inherit;cursor:pointer}
+.language-dropdown-list button:hover,.language-dropdown-list button.is-selected{background:rgba(127,127,127,.18)}

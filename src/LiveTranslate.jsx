@@ -9,10 +9,65 @@ import { apiUrl } from "./serverUrl.js";
 // while replicating the speaker's tone, pacing and pitch — like YouTube
 // auto-dub. Original voices are muted while dubbing is on.
 
-const LANGUAGES = {
-  bn: { label: "বাংলা" },
-  en: { label: "English" },
-};
+const LANGUAGES = [
+  ["bn", "বাংলা (Bengali)"], ["en", "English"], ["hi", "हिन्दी (Hindi)"], ["ur", "اردو (Urdu)"],
+  ["ar", "العربية (Arabic)"], ["es", "Español (Spanish)"], ["fr", "Français (French)"], ["de", "Deutsch (German)"],
+  ["it", "Italiano (Italian)"], ["pt-BR", "Português (Portuguese)"], ["ru", "Русский (Russian)"], ["ja", "日本語 (Japanese)"],
+  ["ko", "한국어 (Korean)"], ["zh-Hans", "中文 (Chinese)"], ["tr", "Türkçe (Turkish)"], ["id", "Bahasa Indonesia"],
+  ["ms", "Bahasa Melayu (Malay)"], ["th", "ไทย (Thai)"], ["vi", "Tiếng Việt (Vietnamese)"], ["fil", "Filipino"],
+  ["ta", "தமிழ் (Tamil)"], ["te", "తెలుగు (Telugu)"], ["ml", "മലയാളം (Malayalam)"], ["kn", "ಕನ್ನಡ (Kannada)"],
+  ["mr", "मराठी (Marathi)"], ["gu", "ગુજરાતી (Gujarati)"], ["pa", "ਪੰਜਾਬੀ (Punjabi)"], ["ne", "नेपाली (Nepali)"],
+  ["si", "සිංහල (Sinhala)"], ["my", "မြန်မာ (Burmese)"], ["km", "ខ្មែរ (Khmer)"], ["fa", "فارسی (Persian)"],
+  ["nl", "Nederlands (Dutch)"], ["pl", "Polski (Polish)"], ["uk", "Українська (Ukrainian)"], ["sv", "Svenska (Swedish)"],
+  ["da", "Dansk (Danish)"], ["fi", "Suomi (Finnish)"], ["no", "Norsk (Norwegian)"], ["el", "Ελληνικά (Greek)"],
+  ["he", "עברית (Hebrew)"], ["af", "Afrikaans"], ["sw", "Kiswahili (Swahili)"], ["am", "አማርኛ (Amharic)"],
+  ["ro", "Română (Romanian)"], ["cs", "Čeština (Czech)"], ["hu", "Magyar (Hungarian)"], ["bg", "Български (Bulgarian)"],
+  ["hr", "Hrvatski (Croatian)"], ["sr", "Српски (Serbian)"], ["sk", "Slovenčina (Slovak)"], ["sl", "Slovenščina (Slovenian)"],
+  ["lt", "Lietuvių (Lithuanian)"], ["lv", "Latviešu (Latvian)"], ["et", "Eesti (Estonian)"], ["kk", "Қазақша (Kazakh)"],
+  ["uz", "O'zbek (Uzbek)"], ["az", "Azərbaycan (Azerbaijani)"], ["ka", "ქართული (Georgian)"], ["hy", "Հայերեն (Armenian)"],
+  ["lo", "ລາວ (Lao)"], ["zu", "isiZulu (Zulu)"], ["yo", "Yorùbá"], ["ha", "Hausa"], ["ig", "Igbo"],
+];
+const languageLabel = (code) => LANGUAGES.find(([value]) => value === code)?.[1] || code;
+
+function LanguageDropdown({ label, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const matches = LANGUAGES.filter(([code, name]) =>
+    `${name} ${code}`.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <div className="language-dropdown">
+      <span className="live-translate-label">{label}</span>
+      <button type="button" className="language-dropdown-button" onClick={() => setOpen((current) => !current)}>
+        <span>{languageLabel(value)}</span><span aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="language-dropdown-menu">
+          <input
+            autoFocus
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search language…"
+            aria-label={`Search ${label}`}
+          />
+          <div className="language-dropdown-list">
+            {matches.map(([code, name]) => (
+              <button
+                key={code}
+                type="button"
+                className={value === code ? "is-selected" : ""}
+                onClick={() => { onChange(code); setOpen(false); setQuery(""); }}
+              >
+                {name}
+              </button>
+            ))}
+            {!matches.length && <p>No language found</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 const MODEL = "gemini-4-live-translate";
 
 function floatToPcm16Base64(float32) {
@@ -57,6 +112,7 @@ export default function LiveTranslate({ group }) {
   const [hearLang, setHearLang] = useState("bn");
   const [voiceGender, setVoiceGender] = useState("auto");
   const controllerRef = useRef(false);
+  const mountedAtRef = useRef(Date.now());
   const hearLangRef = useRef(hearLang);
   hearLangRef.current = hearLang;
   const voiceGenderRef = useRef(voiceGender);
@@ -149,7 +205,7 @@ export default function LiveTranslate({ group }) {
         source.connect(processor);
         processor.connect(silent);
         silent.connect(captureContext.destination);
-        setStatus(`Dubbing ${member.name} into ${LANGUAGES[hearLangRef.current].label}…`);
+        setStatus(`Dubbing ${member.name} into ${languageLabel(hearLangRef.current)}…`);
       };
       socket.onmessage = async (event) => {
         try {
@@ -213,6 +269,9 @@ export default function LiveTranslate({ group }) {
   useEffect(() => {
     const signal = group.dubbingSignal;
     if (!signal || controllerRef.current) return;
+    // Joining a meeting must never auto-start translation. Only a fresh
+    // Start click from the host after joining turns it on here.
+    if (signal.active && Date.now() - mountedAtRef.current < 4000) return;
     if (signal.active) {
       // The host controls dubbing for everyone: mute originals here and
       // dub into the client language the host selected. Client does nothing.
@@ -240,6 +299,22 @@ export default function LiveTranslate({ group }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);
 
+  useEffect(() => {
+    // Always stopped when entering a room; host must click Start.
+    setEnabled(false);
+    controllerRef.current = false;
+    mountedAtRef.current = Date.now();
+  }, [group.room?.code]);
+
+  useEffect(() => {
+    if (controllerRef.current && enabledRef.current) {
+      setHearLang(settings.myLang);
+      setVoiceGender(settings.gender);
+      group.sendDubbing?.({ active: true, myLang: settings.myLang, clientLang: settings.clientLang, gender: settings.gender });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.myLang, settings.clientLang, settings.gender]);
+
   useEffect(() => () => {
     window.dispatchEvent(new CustomEvent("meeting-dubbing", { detail: { active: false } }));
     for (const memberId of [...sessionsRef.current.keys()]) stopSession(memberId);
@@ -257,7 +332,6 @@ export default function LiveTranslate({ group }) {
       >
         <Languages size={15} />
         <span>Switch Language</span>
-        <strong>{settings.myLang === "bn" ? "বাংলা" : "EN"}</strong>
       </button>
       {open && createPortal(
         <div className="live-translate-panel" role="dialog" aria-label="Live dubbing settings">
@@ -268,21 +342,11 @@ export default function LiveTranslate({ group }) {
             </button>
           </div>
           <p>You control everything from here. The client does nothing: their original voice is muted and they only hear the dubbed voice. Stop returns to a normal meeting.</p>
-          <span className="live-translate-label">My language</span>
-          <div className="live-translate-row" role="group" aria-label="My language">
-            {Object.entries(LANGUAGES).map(([code, language]) => (
-              <button key={code} type="button" className={settings.myLang === code ? "is-selected" : ""} onClick={() => setSettings((current) => ({ ...current, myLang: code, clientLang: code === "bn" ? "en" : "bn" }))}>{language.label}</button>
-            ))}
-          </div>
-          <span className="live-translate-label">Client language</span>
-          <div className="live-translate-row" role="group" aria-label="Client language">
-            {Object.entries(LANGUAGES).map(([code, language]) => (
-              <button key={code} type="button" className={settings.clientLang === code ? "is-selected" : ""} onClick={() => setSettings((current) => ({ ...current, clientLang: code }))}>{language.label}</button>
-            ))}
-          </div>
+          <LanguageDropdown label="My language" value={settings.myLang} onChange={(code) => setSettings((current) => ({ ...current, myLang: code }))} />
+          <LanguageDropdown label="Client language" value={settings.clientLang} onChange={(code) => setSettings((current) => ({ ...current, clientLang: code }))} />
           <span className="live-translate-label">Dubbed voice</span>
           <div className="live-translate-row" role="group" aria-label="Dubbed voice">
-            {[["auto", "Own voice"], ["male", "Male"], ["female", "Female"]].map(([code, label]) => (
+            {[["male", "Male"], ["female", "Female"], ["auto", "Own voice"]].map(([code, label]) => (
               <button key={code} type="button" className={settings.gender === code ? "is-selected" : ""} onClick={() => setSettings((current) => ({ ...current, gender: code }))}>{label}</button>
             ))}
           </div>
