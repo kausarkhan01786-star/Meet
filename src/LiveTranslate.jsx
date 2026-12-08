@@ -316,7 +316,6 @@ export default function LiveTranslate({ group }) {
             <p key={caption.id} lang={hearLang}>
               <strong>{caption.name}: </strong>
               {caption.text}
-              {caption.original && <small>{caption.original}</small>}
             </p>
           ))}
         </div>,
