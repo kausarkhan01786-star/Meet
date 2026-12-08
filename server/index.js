@@ -63,7 +63,7 @@ app.post("/api/gemini-token", express.json({ limit: "4kb" }), async (request, re
   const targetLanguageCode = request.body?.targetLanguageCode;
   const voiceName = { male: "Charon", female: "Kore" }[request.body?.gender] || "";
   if (!apiKey) return response.status(503).json({ error: "Live dubbing is not configured yet (GEMINI_API_KEY missing)." });
-  if (!["bn", "en"].includes(targetLanguageCode)) return response.status(400).json({ error: "Unsupported language." });
+  if (!/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(targetLanguageCode || "")) return response.status(400).json({ error: "Unsupported language." });
   try {
     const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
       method: "POST",

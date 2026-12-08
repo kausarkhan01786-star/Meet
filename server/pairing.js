@@ -549,7 +549,7 @@ export function createPairingService({
           }, socket);
         } else if (message.type === "group-dubbing") {
           const group = groups.get(socket.groupCode);
-          if (!group || !["bn", "en"].includes(message.myLang) || !["bn", "en"].includes(message.clientLang)) return;
+          if (!group || !/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(message.myLang || "") || !/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(message.clientLang || "")) return;
           broadcastGroup(group, {
             type: "group-dubbing",
             senderId: socket.memberId,
