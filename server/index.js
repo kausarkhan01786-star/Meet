@@ -244,6 +244,14 @@ https?.listen(securePort, "0.0.0.0", () => {
     console.log(`Relay phone: https://${address}:${securePort}`);
 });
 if (publicOrigin) console.log(`Relay public website: ${publicOrigin}`);
+// Free hosts spin the instance down after ~15 minutes without inbound HTTP,
+// which cuts live meetings. A periodic self-request keeps it awake.
+if (publicOrigin) {
+  const keepAlive = setInterval(() => {
+    fetch(`${publicOrigin}/healthz`).catch(() => {});
+  }, 10 * 60 * 1000);
+  keepAlive.unref();
+}
 if (!getRtcConfig().relayConfigured)
   console.warn(
     "TURN is not configured: some different-network connections will fail. See README.md.",
