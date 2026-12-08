@@ -26,7 +26,7 @@ const port = Number(process.env.PORT || 5173);
 const securePort = Number(process.env.HTTPS_PORT || 5443);
 const publicUrl =
   process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "";
-const publicOrigin = publicUrl ? new URL(publicUrl).origin : "";
+const publicOrigin = publicUrl ? new URL(publicUrl).origin : ""; const extraOrigins = (process.env.ALLOWED_ORIGINS || "").split(",").map((value) => value.trim().replace(/\/$/, "")).filter(Boolean); const allowedOrigins = [...new Set([publicOrigin, ...extraOrigins].filter(Boolean))];
 if (publicOrigin && !publicOrigin.startsWith("https://")) {
   throw new Error("PUBLIC_URL must use HTTPS.");
 }
@@ -34,7 +34,7 @@ const localHttps =
   process.env.LOCAL_HTTPS === "true" ||
   (!production && process.env.LOCAL_HTTPS !== "false");
 getRtcConfig();
-app.disable("x-powered-by");
+app.disable("x-powered-by"); app.use("/api", (request, response, next) => { const origin = request.headers.origin; if (origin && allowedOrigins.includes(origin)) { response.set("Access-Control-Allow-Origin", origin); response.set("Vary", "Origin"); } if (request.method === "OPTIONS") return response.sendStatus(204); return next(); });
 app.get("/healthz", (request, response) => response.json({ status: "ok" }));
 app.get("/api/rtc-config", (request, response) => {
   response.set("Cache-Control", "no-store");
@@ -181,7 +181,7 @@ if (localHttps)
     });
   }
 const pairing = createPairingService({
-  allowedOrigins: publicOrigin ? [publicOrigin] : [],
+  allowedOrigins,
   trustProxy: process.env.TRUST_PROXY === "true",
 });
 const http = createHttpServer(app);
